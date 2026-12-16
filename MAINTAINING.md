@@ -36,3 +36,7 @@ Windows x64、PowerShell 7.3+、Git、Rust stable MSVC、VS C++ Build Tools、Wi
 公开默认值与维护者的日常配置共用一份。defaults.nsh 和 setup.nsi 逐个列出允许打包的文件。构建时 Check-Defaults.ps1 检查清单，准备草稿、验证和转正时还会使用 -CompareInstalled 对照试用机。遇到差异先确认并脱敏，禁止复制整个个人配置目录。截图与用户程序列表需要人工复核。
 
 抽屉分组模板放在 Drawer/preferences.txt，带账号的别名放在仅限本机的 Drawer/preferences.local.txt。同一键以后者为准。设备坐标、歌词目录、缓存、桌面快捷方式、使用历史、窗口停放记录、联网授权及 preview.on 留在各自电脑。安装器只补充缺失文件，保留用户调整。在线歌词须由使用者选择。
+
+## 发布到 Gitee
+
+GitHub 主仓库发布后，将公开 main 和正式版本标签快进同步至 Gitee 的 santangai_0/yolo-desktop。避免推送试用分支、草稿和本地配置。代码同步不包含发行附件。用相同版本标签在 Gitee 创建发行版，上传刚转正的 YOLO-Desktop.exe、update.txt、SHA256SUMS.txt，禁止重新编译。分别运行 ./Install.ps1 -Source GitHub -VerifyOnly 与 ./Install.ps1 -Source Gitee -VerifyOnly，确认输出版本和哈希完全相同。Gitee 提供 releases/download/latest/update.txt，客户端仅在 GitHub 网络异常时回退，仍需通过签名和哈希验证。

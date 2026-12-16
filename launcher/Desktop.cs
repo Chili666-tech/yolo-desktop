@@ -58,19 +58,32 @@ class Desktop {
  static void GetDraftAsset(string tag,string name,string path){
   Gh("release download "+tag+" -R cyancity/yolo-desktop -p "+name+" --output \""+path+"\"");
  }
- static void Fetch(bool manual,bool test=false){
+ const string Mirror="https://gitee.com/santangai_0/yolo-desktop/releases/download/";
+ class FeedClient:WebClient{
+  protected override WebRequest GetWebRequest(Uri uri){
+   var req=base.GetWebRequest(uri);req.Timeout=15000;
+   var http=req as HttpWebRequest;if(http!=null)http.ReadWriteTimeout=30000;
+   return req;
+  }
+ }
+ static void Fetch(bool manual,bool test=false,bool mirrorOnly=false){
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
-  using(var wc=new WebClient()){
+  using(var wc=new FeedClient()){
    var installed=new Version(Read("version.txt"));
    wc.Headers["User-Agent"]="YOLODesktop/"+installed;
-   string tag=Preview()||test?Draft():null;
-   if(test&&tag==null)throw new InvalidDataException("Missing draft");
+   bool mirror=mirrorOnly;
+   string tag=!mirrorOnly&&(Preview()||test)?Draft():null;
+   if(test&&!mirrorOnly&&tag==null)throw new InvalidDataException("Missing draft");
    string manifest;
    if(tag!=null){
     string tmp=At("manifest-"+Guid.NewGuid().ToString("N")+".tmp");
     try{GetDraftAsset(tag,"update.txt",tmp);manifest=File.ReadAllText(tmp);}
     finally{if(File.Exists(tmp))File.Delete(tmp);}
-   }else manifest=wc.DownloadString(Repo+"/releases/latest/download/update.txt");
+   }else if(mirrorOnly)manifest=wc.DownloadString(Mirror+"latest/update.txt");
+   else{
+    try{manifest=wc.DownloadString(Repo+"/releases/latest/download/update.txt");}
+    catch(WebException){mirror=true;manifest=wc.DownloadString(Mirror+"latest/update.txt");}
+   }
    string v=Verify(manifest,null);
    if(tag!=null&&tag!="v"+v)throw new InvalidDataException("草稿版本不匹配");
    if(!test&&new Version(v)<=installed){if(manual)MessageBox.Show("当前版本 "+installed+(Preview()?" · 先行体验":" · 正式通道")+"，暂无新版。",Name);return;}
@@ -84,7 +97,12 @@ class Desktop {
    string part=path+"."+Guid.NewGuid().ToString("N")+".part";
    try{
     if(tag!=null)GetDraftAsset(tag,"YOLO-Desktop.exe",part);
-    else wc.DownloadFile(Repo+"/releases/download/v"+v+"/YOLO-Desktop.exe",part);
+    else{
+     string file="v"+v+"/YOLO-Desktop.exe";
+     if(mirror)wc.DownloadFile(Mirror+file,part);
+     else try{wc.DownloadFile(Repo+"/releases/download/"+file,part);}
+     catch(WebException){wc.DownloadFile(Mirror+file,part);}
+    }
     Verify(manifest,part);
     if(test)return;
     if(File.Exists(path))File.Replace(part,path,null);else File.Move(part,path);
@@ -154,6 +172,7 @@ class Desktop {
   string mode=args.FirstOrDefault()??"--start";
   try{
    if(mode=="--verify-draft"){Fetch(false,true);return 0;}
+   if(mode=="--verify-mirror"){Fetch(false,true,true);return 0;}
    if(mode=="--verify"){Console.WriteLine(Verify(File.ReadAllText(args[1]),args[2]));return 0;}
    if(mode=="--guard"){
     using(var bar=Process.GetProcessById(int.Parse(args[1]))){
@@ -188,7 +207,7 @@ class Desktop {
    if(Has("updates"))Start(Application.ExecutablePath,"--watch");
    return 0;
   }catch(Exception ex){
-   if(mode=="--verify-draft"||mode=="--verify"||mode=="--watch"||mode=="--guard")return 1;
+   if(mode=="--verify-draft"||mode=="--verify-mirror"||mode=="--verify"||mode=="--watch"||mode=="--guard")return 1;
    if(mode=="--start")try{Stop();}catch(Exception){}
    MessageBox.Show(ex.Message,Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);
    return 1;

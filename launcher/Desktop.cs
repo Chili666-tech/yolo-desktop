@@ -36,21 +36,60 @@ class Desktop {
   return Process.Start(p);
  }
  static string Read(string f){return File.ReadAllText(Path.Combine(bin,f)).Trim();}
- static void Fetch(bool manual){
+ // No API tokens in settings or in the public installer. Only the maintainer opts in.
+ static bool Preview(){return File.Exists(At("preview.on"));}
+ static string Gh(string args){
+  string gh=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"GitHub CLI\gh.exe");
+  var info=new ProcessStartInfo(gh,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=root};
+  info.EnvironmentVariables["GH_PROMPT_DISABLED"]="1";
+  info.EnvironmentVariables["GH_NO_UPDATE_NOTIFIER"]="1";
+  using(var p=Process.Start(info)){
+   var output=p.StandardOutput.ReadToEndAsync();var errors=p.StandardError.ReadToEndAsync();
+   if(!p.WaitForExit(60000)){p.Kill();throw new TimeoutException();}
+   if(p.ExitCode!=0)throw new IOException("无法读取预览草稿，请检查 GitHub CLI 登录状态。");
+   return output.Result.Trim();
+  }
+ }
+ static string Draft(){
+  var text=Gh("release list -R cyancity/yolo-desktop --limit 20 --json tagName,isDraft --jq \".[] | select(.isDraft) | .tagName\"");
+  return text.Split('\n').Select(x=>x.Trim()).Where(x=>Regex.IsMatch(x,@"^v\d+\.\d+\.\d+$"))
+   .OrderByDescending(x=>new Version(x.Substring(1))).FirstOrDefault();
+ }
+ static void GetDraftAsset(string tag,string name,string path){
+  Gh("release download "+tag+" -R cyancity/yolo-desktop -p "+name+" --output \""+path+"\"");
+ }
+ static void Fetch(bool manual,bool test=false){
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   using(var wc=new WebClient()){
-   wc.Headers["User-Agent"]="YOLODesktop/"+Read("version.txt");
-   string manifest=wc.DownloadString(Repo+"/releases/latest/download/update.txt");
+   var installed=new Version(Read("version.txt"));
+   wc.Headers["User-Agent"]="YOLODesktop/"+installed;
+   string tag=Preview()||test?Draft():null;
+   if(test&&tag==null)throw new InvalidDataException("Missing draft");
+   string manifest;
+   if(tag!=null){
+    string tmp=At("manifest-"+Guid.NewGuid().ToString("N")+".tmp");
+    try{GetDraftAsset(tag,"update.txt",tmp);manifest=File.ReadAllText(tmp);}
+    finally{if(File.Exists(tmp))File.Delete(tmp);}
+   }else manifest=wc.DownloadString(Repo+"/releases/latest/download/update.txt");
    string v=Verify(manifest,null);
-   if(new Version(v)<=new Version(Read("version.txt"))){if(manual)MessageBox.Show("已是最新公开版 "+v,Name);return;}
+   if(tag!=null&&tag!="v"+v)throw new InvalidDataException("草稿版本不匹配");
+   if(!test&&new Version(v)<=installed){if(manual)MessageBox.Show("当前版本 "+installed+(Preview()?" · 先行体验":" · 正式通道")+"，暂无新版。",Name);return;}
    string marker=At("notified.txt");
-   if(!manual&&File.Exists(marker)&&File.ReadAllText(marker)==v)return;
-   if(!manual)File.WriteAllText(marker,v);
-   if(MessageBox.Show("YOLO Desktop "+v+" 已发布。下载并验证安装包？安装时将重启所选桌面组件。",Name,MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-   string path=At("YOLO-Desktop-"+Guid.NewGuid().ToString("N")+".exe");
-   wc.DownloadFile(Repo+"/releases/download/v"+v+"/YOLO-Desktop.exe",path);
-   Verify(manifest,path);
-   Start(path,"");
+   if(!test){
+    if(!manual&&File.Exists(marker)&&File.ReadAllText(marker)==v)return;
+    if(!manual)File.WriteAllText(marker,v);
+    if(MessageBox.Show("YOLO Desktop "+v+(tag==null?" 已发布。":" 先行体验已就绪。")+"下载并验证安装包？安装时将重启所选桌面组件。",Name,MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+   }
+   string path=At("YOLO-Desktop-"+v+".exe");
+   string part=path+"."+Guid.NewGuid().ToString("N")+".part";
+   try{
+    if(tag!=null)GetDraftAsset(tag,"YOLO-Desktop.exe",part);
+    else wc.DownloadFile(Repo+"/releases/download/v"+v+"/YOLO-Desktop.exe",part);
+    Verify(manifest,part);
+    if(test)return;
+    if(File.Exists(path))File.Replace(part,path,null);else File.Move(part,path);
+    Start(path,"");
+   }finally{if(File.Exists(part))File.Delete(part);}
   }
  }
  delegate bool EnumProc(IntPtr hwnd,IntPtr param);
@@ -61,14 +100,25 @@ class Desktop {
  static bool Own(Process p){
   try{return string.Equals(Path.GetDirectoryName(p.MainModule.FileName),bin,StringComparison.OrdinalIgnoreCase);}catch{return false;}
  }
+ // A Windows process can report its final exit code before its last thread
+ // disappears. Keep inaccessible live processes in the collision check.
+ static bool Active(Process p){
+  try{return !p.HasExited;}catch(InvalidOperationException){return false;}catch(System.ComponentModel.Win32Exception){return true;}
+ }
  static Process[] Running(int i){
   int sid=Process.GetCurrentProcess().SessionId;
-  return Process.GetProcessesByName(Path.GetFileNameWithoutExtension(files[i])).Where(p=>p.SessionId==sid).ToArray();
+  return Process.GetProcessesByName(Path.GetFileNameWithoutExtension(files[i])).Where(p=>Active(p)&&p.SessionId==sid).ToArray();
  }
  static void Stop(){
   EventWaitHandle signal;
   if(EventWaitHandle.TryOpenExisting(@"Local\YoloDesktopStop",out signal)){
    using(signal)signal.Set();
+  }
+  foreach(var tm in Process.GetProcessesByName("rtaskmgr-win32")){
+   if(Own(tm)&&!tm.HasExited){
+    tm.CloseMainWindow();
+    if(!tm.WaitForExit(4000))throw new Exception("请先关闭 YOLO Desktop 的 Rust 任务管理器。");
+   }
   }
   foreach(int i in new[]{2,1,0})foreach(var p in Running(i)){
    if(!Own(p))continue;
@@ -103,6 +153,7 @@ class Desktop {
  static int Main(string[] args){
   string mode=args.FirstOrDefault()??"--start";
   try{
+   if(mode=="--verify-draft"){Fetch(false,true);return 0;}
    if(mode=="--verify"){Console.WriteLine(Verify(File.ReadAllText(args[1]),args[2]));return 0;}
    if(mode=="--guard"){
     using(var bar=Process.GetProcessById(int.Parse(args[1]))){
@@ -127,7 +178,7 @@ class Desktop {
      var version=Read("version.txt");
      while(Has("updates")&&Read("version.txt")==version){
       ThreadPool.QueueUserWorkItem(delegate{try{Fetch(false);}catch(Exception){}});
-      if(quit.WaitOne(TimeSpan.FromMinutes(30)))break;
+      if(quit.WaitOne(TimeSpan.FromMinutes(Preview()?5:30)))break;
      }
      }
     }
@@ -137,7 +188,7 @@ class Desktop {
    if(Has("updates"))Start(Application.ExecutablePath,"--watch");
    return 0;
   }catch(Exception ex){
-   if(mode=="--verify"||mode=="--watch"||mode=="--guard")return 1;
+   if(mode=="--verify-draft"||mode=="--verify"||mode=="--watch"||mode=="--guard")return 1;
    if(mode=="--start")try{Stop();}catch(Exception){}
    MessageBox.Show(ex.Message,Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);
    return 1;

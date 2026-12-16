@@ -20,3 +20,5 @@
 20-a410987  Personal: month-day clock, wider spacing and faster music visualization
 21-9a0bf73  Personal: float dock and fold network into volume
 22-notification-area  Native shortcuts, IME settings and compact hover geometry
+standalone.patch  Per-user settings and isolated files
+native-panels.patch  Windows quick settings, mixer, Bluetooth, calendar and input

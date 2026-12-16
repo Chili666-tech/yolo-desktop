@@ -50,13 +50,34 @@ partial class DeskFold:Form {
   }
   File.WriteAllLines(log,left);
  }
+ // Optional per-user presentation settings. Never execute code or commands from this file.
+ readonly Dictionary<string,string> aliases=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+ readonly Dictionary<string,int> groups=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+ readonly List<string> extra=new List<string>();
+ void ReadPreferences(){
+  aliases.Clear();groups.Clear();extra.Clear();
+  string file=Path.Combine(root,"preferences.txt");
+  if(!File.Exists(file))return;
+  foreach(string line in File.ReadAllLines(file)){
+   var pair=line.Split(new[]{'='},2);if(pair.Length!=2)continue;
+   if(pair[0]=="folder"&&pair[1].IndexOfAny(Path.GetInvalidPathChars())<0&&!pair[1].Contains("..")&&!Path.IsPathRooted(pair[1]))extra.Add(pair[1]);
+   if(pair[0].StartsWith("alias."))aliases[pair[0].Substring(6)]=pair[1];
+   int n;if(pair[0].StartsWith("group.")&&int.TryParse(pair[1],out n)&&n>=0&&n<4)groups[pair[0].Substring(6)]=n;
+  }
+ }
+ string DisplayNameFor(string file){
+  var name=Path.GetFileNameWithoutExtension(file);string label;
+  return aliases.TryGetValue(name,out label)?label:name;
+ }
  void Collect(){
+  ReadPreferences();
   Restore();
   foreach(var file in Directory.GetFiles(desktop,"*.lnk")){
    if((File.GetAttributes(file)&(FileAttributes.Hidden|FileAttributes.ReparsePoint))!=0)continue;
    string name=Path.GetFileNameWithoutExtension(file);
    int g=Regex.IsMatch(name,"^(GitHub|MiniMax Code|Claude|Hermes|Cindy|Codex|Visual Studio|Cursor|Trae|Qoder)",RegexOptions.IgnoreCase)?0:
      Regex.IsMatch(name,"^(Slack|Notion|Teams|飞书|微信|钉钉)",RegexOptions.IgnoreCase)?1:Regex.IsMatch(name,"^(OBS|Figma|Photoshop|剪映|ChatCut|Blender)")?2:3;
+   int preferred;if(groups.TryGetValue(name,out preferred))g=preferred;
    if(sets[g].Count>=9)continue;
    try{
     if(File.Exists(Path.Combine(root,"hide.txt"))){File.AppendAllText(log,Path.GetFileName(file)+Environment.NewLine);
@@ -64,7 +85,7 @@ partial class DeskFold:Form {
     sets[g].Add(file);
    }catch{}
   }
-  foreach(string name in new[]{"Documents","Downloads"}){
+  foreach(string name in (extra.Count>0?extra.ToArray():new[]{"Documents","Downloads"})){
    var d=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),name);
    if(Directory.Exists(d)&&sets[0].Count<9)sets[0].Add(d);
   }
@@ -260,7 +281,7 @@ partial class DeskFold:Form {
    string file=sets[open][i];int u=8+i%3*112,v=54+i/3*84;
    if(over==i+4)Box(g,accent,u+2,v,108,81,14);
    g.DrawImage(AppIcon(file),u+38,v+9,36,36);
-   Label(g,Path.GetFileNameWithoutExtension(file),fg,u+2,v+49,108,25,12,false);
+   Label(g,DisplayNameFor(file),fg,u+2,v+49,108,25,12,false);
   }
  }
  [STAThread]static void Main(string[] args){

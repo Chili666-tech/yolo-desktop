@@ -2,7 +2,7 @@
 
 ## 三个来源
 
-- WinRust 的底栏和灵动岛共用 topbar.exe。任务管理器是 rtaskmgr-win32.exe。两者都由源码编译。[补丁顺序](patches/series.txt)中前九项是基础集成，其余包含音乐、玻璃、布局和交互。standalone.patch 最后应用，把主题和常用偏好放进用户目录。
+- WinRust 的底栏和灵动岛共用 topbar.exe。任务管理器是 rtaskmgr-win32.exe。两者都由源码编译。[补丁顺序](patches/series.txt)中前九项是基础集成，其余包含音乐、玻璃、布局和交互。standalone.patch 把主题和常用偏好放进用户目录，native-panels.patch 将系统控件交还给 Windows。
 - Stage Manager for Windows 使用 patches/stage.patch 改动 Go 源码，包括动画节奏、悬停放大、双击桌面、壁纸命中和计时诊断。使用 STAGEMANAGER_DATA_DIR 隔离配置和窗口停放记录。
 - DeskFold 是独立 C# 程序。它通过停放记录感知窗口回到前台，自行处理居中、缩放、文件夹分组和壁纸折射。桌面文件和缓存不入库。
 
@@ -26,7 +26,11 @@ Windows x64、PowerShell 7.3+、Git、Rust stable MSVC、VS C++ Build Tools、Wi
 
 1. 更新 VERSION。使用干净目录从固定提交构建。核查依赖许可、二进制中的用户路径、默认联网开关和配置隔离。
 2. 试用浅深色、窗口停放与退出恢复、双击、缩放、媒体会话、升级保留设置和卸载。避免同时启动其他接管桌面的程序。
-3. 在持有本地 Windows CNG 发布密钥的账户运行 ./Sign.ps1。仅发布 dist 中的 YOLO-Desktop.exe、SHA256SUMS.txt、update.txt。签名覆盖版本号和安装包哈希。创建 v 加版本号的 GitHub Release。不要更换同版本资产。
-4. 在已安装版本里验证「检查更新」。发布密钥与 Authenticode 独立，公钥随客户端分发。私钥没有放在 Git 或 CI 中，重装发布机前必须先做密钥迁移规划。旧密钥丢失后，旧客户端无法信任新密钥，需要手动重新安装。
+3. 提交审查过的源码，在持有 Windows CNG 发布密钥的电脑执行 ./Release.ps1 -Action Prepare。脚本只创建草稿，保存对应源码、安装包、校验和与签名清单。编辑草稿说明，勿直接点击发布。测试失败请递增版本号。
+4. 先行电脑和普通电脑运行同一套程序。仅维护者在 %LOCALAPPDATA%\YoloDesktop 下创建空文件 preview.on，并在标准位置安装和登录 GitHub CLI，使用有权读取草稿的账号。启动时和每 5 分钟检查最近 20 条发布记录中版本最高的 vX.Y.Z 草稿，没有草稿则检查正式版。普通电脑每 30 分钟检查 latest。两端都在确认后下载并验签，不会静默强制升级。
+5. 安装后运行 ./Release.ps1 校验草稿、安装版本、源码与签名。验收通过、确认要公开后，才可执行 ./Release.ps1 -Action Promote -ApproveTag vX.Y.Z。脚本推送对应源码并将原草稿转正，不会重新编译或替换资产。工作流本身没有发布权限。维护者仍需人工核对试用效果与草稿说明。
+6. 私钥保存在本机 CNG，未放入源码或 CI。重装系统前要完成签名密钥迁移或过渡。首次安装包没有 Windows Authenticode 签名。
 
-维护者已有的个人安装不自动改为公开版。需要单独验证其自启任务及配置，避免覆盖个人环境。
+## 本地偏好
+
+config 只存公共默认值。安装器仅补齐缺失文件。个人可在 %LOCALAPPDATA%\YoloDesktop\Drawer\preferences.txt 逐行填写 folder=Documents、alias.Example=名称、group.Example=1。目录相对用户主目录，分组号为 0 至 3。配置和通道标记在升级和卸载时保留，删除 preview.on 即回到正式通道，已安装版本不会降级。

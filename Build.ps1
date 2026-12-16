@@ -36,15 +36,15 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
   if(!$Latest -and $tree -ne $expected){throw "Tree mismatch $tree"}
  }finally{Pop-Location}
 }
-$series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch")
-New-PatchedSource $WinSource $rust "$work/rust" $series '929116eb854a2131bef77c00b6ad47650a3b504e'
+$series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch","$repo/patches/native-panels.patch")
+New-PatchedSource $WinSource $rust "$work/rust" $series '3866d3b80fc54660f01dbf3713be331c12349cd6'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch") '37232577c8522cf774a107f742101c3f552fed44'
 if($CheckOnly){return}
 Push-Location "$work/rust"
 try{
  $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER --remap-path-prefix=$pwd=SOURCE"
  cargo build --locked --release -p topbar -p rtaskmgr-win32
- cargo test --locked --release -p topbar -- dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
+ cargo test --locked --release -p topbar -- native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
  Copy-Item target/release/topbar.exe,target/release/rtaskmgr-win32.exe $bin
 }finally{Pop-Location}
 Push-Location "$work/stage/stage_mgr_go"

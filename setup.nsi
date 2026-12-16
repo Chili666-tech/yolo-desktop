@@ -21,7 +21,7 @@ VIAddVersionKey "ProductName" "YOLO Desktop"
 VIAddVersionKey "FileDescription" "YOLO Desktop for Windows x64"
 VIAddVersionKey "FileVersion" "${VER}"
 VIAddVersionKey "LegalCopyright" "MIT · YOLO Desktop contributors"
-!define MUI_COMPONENTSPAGE_TEXT_TOP "选择桌面组件。仅安装到当前账号，保留原桌面文件。已有同类程序请先退出，并关闭原来的自启。"
+!define MUI_COMPONENTSPAGE_TEXT_TOP "桌面抽屉运行时会隐藏已分组的快捷方式，退出即恢复。已有同类程序请先退出并关闭其自启。"
 !define MUI_COMPONENTSPAGE_TEXT_COMPLIST "安装后立即运行所选桌面组件"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
@@ -57,9 +57,8 @@ Section -Prepare
  SetOutPath "$INSTDIR\licenses"
  File "LICENSE"
  File "licenses\*.txt"
- SetOutPath "$LOCALAPPDATA\YoloDesktop"
  SetOverwrite off
- File /r "config\*.*"
+ !include "defaults.nsh"
  SetOverwrite on
  CreateDirectory "$LOCALAPPDATA\YoloDesktop\WinRust\Island\Lyrics"
  CreateDirectory "${MENU}"
@@ -83,6 +82,11 @@ Section "DeskFold  /  桌面抽屉和缩放" Drawer
 SectionEnd
 Section "Rust 任务管理器  /  独立入口" Task
  File "${BIN}\rtaskmgr-win32.exe"
+ SetOutPath "$APPDATA\YoloDesktop\rtaskmgr"
+ SetOverwrite off
+ File "config\rtaskmgr\settings.ini"
+ SetOverwrite on
+ SetOutPath "$INSTDIR"
  CreateShortcut "${MENU}\Rust 任务管理器.lnk" "$INSTDIR\rtaskmgr-win32.exe"
 SectionEnd
 Section "登录时启动所选桌面组件" Login
@@ -91,7 +95,19 @@ SectionEnd
 Section "接收 YOLO Desktop 更新提醒" Updates
  !insertmacro Flag updates
 SectionEnd
+Section /o "允许向 LRCLIB 发送歌名和歌手查询歌词" Lyrics
+ SetOutPath "$LOCALAPPDATA\YoloDesktop\WinRust\Island"
+ SetOverwrite off
+ File /oname=profile.ini "${BIN}\lyrics-opt-in.ini"
+ SetOverwrite on
+ SetOutPath "$INSTDIR"
+SectionEnd
 Section -Finish
+ SetOutPath "$LOCALAPPDATA\YoloDesktop\WinRust\Island"
+ SetOverwrite off
+ File "config\WinRust\Island\profile.ini"
+ SetOverwrite on
+ SetOutPath "$INSTDIR"
  CreateShortcut "${MENU}\启动 YOLO Desktop.lnk" "$INSTDIR\DesktopControl.exe" "--start"
  CreateShortcut "${MENU}\退出并恢复桌面.lnk" "$INSTDIR\DesktopControl.exe" "--stop"
  CreateShortcut "${MENU}\检查更新.lnk" "$INSTDIR\DesktopControl.exe" "--check"
@@ -144,6 +160,8 @@ Function .onInit
  !insertmacro restore ${Login} 4
  !insertmacro restore ${Updates} 5
  fresh:
+ IfFileExists "$LOCALAPPDATA\YoloDesktop\WinRust\Island\profile.ini" 0 +2
+ SectionSetText ${Lyrics} ""
  Call .onSelChange
 FunctionEnd
 Function .onSelChange
@@ -158,7 +176,8 @@ FunctionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
  !insertmacro MUI_DESCRIPTION_TEXT ${Bar} "悬浮胶囊跟随系统浅深色，支持本地歌词。运行时会隐藏原生任务栏。"
  !insertmacro MUI_DESCRIPTION_TEXT ${Stage} "窗口预览与切换动效，双击桌面空白处收起。"
- !insertmacro MUI_DESCRIPTION_TEXT ${Drawer} "快捷方式默认保留。配合台前调度，可按 Ctrl + Alt + 滚轮调整窗口。"
+ !insertmacro MUI_DESCRIPTION_TEXT ${Drawer} "已分组的快捷方式会隐藏，右键文件夹可关闭。配合台前调度，可按 Ctrl + Alt + 滚轮调整窗口。"
+ !insertmacro MUI_DESCRIPTION_TEXT ${Lyrics} "优先读取本地 LRC。缺失时允许查询 LRCLIB 并在本机缓存结果。不勾选仍可使用本地歌词。"
  !insertmacro MUI_DESCRIPTION_TEXT ${Task} "从开始菜单打开，保留系统任务管理器。"
  !insertmacro MUI_DESCRIPTION_TEXT ${Login} "登录当前 Windows 账户后启动桌面组件。"
  !insertmacro MUI_DESCRIPTION_TEXT ${Updates} "运行期间每 30 分钟向 GitHub 检查一次。点击同意后下载并验证签名。"

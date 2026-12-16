@@ -33,4 +33,6 @@ Windows x64、PowerShell 7.3+、Git、Rust stable MSVC、VS C++ Build Tools、Wi
 
 ## 本地偏好
 
-config 只存公共默认值。安装器仅补齐缺失文件。个人可在 %LOCALAPPDATA%\YoloDesktop\Drawer\preferences.txt 逐行填写 folder=Documents、alias.Example=名称、group.Example=1。目录相对用户主目录，分组号为 0 至 3。配置和通道标记在升级和卸载时保留，删除 preview.on 即回到正式通道，已安装版本不会降级。
+公开默认值与维护者的日常配置共用一份。defaults.nsh 和 setup.nsi 逐个列出允许打包的文件。构建时 Check-Defaults.ps1 检查清单，准备草稿、验证和转正时还会使用 -CompareInstalled 对照试用机。遇到差异先确认并脱敏，禁止复制整个个人配置目录。截图与用户程序列表需要人工复核。
+
+抽屉分组模板放在 Drawer/preferences.txt，带账号的别名放在仅限本机的 Drawer/preferences.local.txt。同一键以后者为准。设备坐标、歌词目录、缓存、桌面快捷方式、使用历史、窗口停放记录、联网授权及 preview.on 留在各自电脑。安装器只补充缺失文件，保留用户调整。在线歌词须由使用者选择。

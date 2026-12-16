@@ -56,7 +56,10 @@ partial class DeskFold:Form {
  readonly List<string> extra=new List<string>();
  void ReadPreferences(){
   aliases.Clear();groups.Clear();extra.Clear();
-  string file=Path.Combine(root,"preferences.txt");
+  ReadPreferencesFile(Path.Combine(root,"preferences.txt"));
+  ReadPreferencesFile(Path.Combine(root,"preferences.local.txt"));
+ }
+ void ReadPreferencesFile(string file){
   if(!File.Exists(file))return;
   foreach(string line in File.ReadAllLines(file)){
    var pair=line.Split(new[]{'='},2);if(pair.Length!=2)continue;

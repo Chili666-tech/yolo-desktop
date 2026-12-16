@@ -5,7 +5,7 @@
   "hideInactive": true,
   "clickDesktopClears": true,
   "minimizeToStrip": true,
-  "iconScale": 1,
+  "iconScale": 1.004093861579895,
   "spacing": 20,
   "tilt": 6,
   "cardsAt": 0.5,
@@ -17,7 +17,7 @@
   "winTab": false,
   "accent": "default",
   "quality": "medium",
-  "lightFlights": true,
+  "lightFlights": false,
   "checkUpdates": false,
   "companions": [
     "tortoiseproc",

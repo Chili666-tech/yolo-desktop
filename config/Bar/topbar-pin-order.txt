@@ -1,0 +1,9 @@
+Google Chrome.lnk
+Claude.lnk
+Chatgpt.lnk
+Cindy.lnk
+Herdr.lnk
+Orca.lnk
+Muse.lnk
+Explorer.lnk
+Google Tasks.lnk

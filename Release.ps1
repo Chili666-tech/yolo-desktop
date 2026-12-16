@@ -11,6 +11,7 @@ try {
  $v=(Get-Content VERSION -Raw).Trim()
  if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected x.y.z'}
  $tag="v$v"
+ & ./Check-Defaults.ps1 -CompareInstalled
  if(git status --porcelain --untracked-files=all){throw 'Commit reviewed sources first'}
  $sha=git rev-parse HEAD
  $source="YOLO-Desktop-$v-source.zip"

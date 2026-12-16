@@ -1,1 +1,14 @@
 deskfold.exe
+magpie-windows-amd64.exe
+busy magpie.exe
+yolo-panel-desktop.exe
+claude-guard.exe
+codex.exe
+orca.exe
+deepseek harness.exe
+minimax code.exe
+qoder.exe
+wpods.exe
+cloudmusic.exe
+gameviewer.exe
+weixin.exe

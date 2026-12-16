@@ -7,6 +7,9 @@ $bin=(Resolve-Path $Bin).Path
 Push-Location $PSScriptRoot
 try{
  $ver=(Get-Content VERSION -Raw).Trim()
+ & ./Check-Defaults.ps1
+ $island=[IO.File]::ReadAllText("$PSScriptRoot/config/WinRust/Island/profile.ini")
+ [IO.File]::WriteAllText("$bin/lyrics-opt-in.ini",$island.Replace('lrclib=0','lrclib=1'))
  if($ver -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid VERSION'}
  New-Item -Force -ItemType Directory -Path $OutDir|Out-Null
  $out=(Resolve-Path $OutDir).Path

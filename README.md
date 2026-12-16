@@ -63,6 +63,8 @@ Get-Content .\SHA256SUMS.txt
 </tr>
 </table>
 
+[深色底栏与灵动岛](docs/images/hero-dark.png) · [深色抽屉](docs/images/drawer-dark.png) · [浅色底栏与灵动岛](docs/images/hero-light.png) · [浅色抽屉](docs/images/drawer-light.png)
+
 演示图使用隔离环境中的组件绘制代码，歌曲、歌词和状态数值为示例。为方便阅读，首图将屏幕顶部和底部放在一起展示。应用图标取决于本机安装情况。
 
 <a id="agent"></a>

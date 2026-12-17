@@ -27,6 +27,7 @@
  File "config\WinRust\alttab-monitor.txt"
  IfFileExists "$LOCALAPPDATA\YoloDesktop\WinRust\style.txt" +2 0
  File "config\WinRust\autopurge.txt"
+ File "config\WinRust\autohide.txt"
  File "config\WinRust\bar-opacity.txt"
  File "config\WinRust\bar-size.txt"
  File "config\WinRust\icon-size.txt"

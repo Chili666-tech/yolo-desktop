@@ -6,6 +6,14 @@
 - Stage Manager for Windows 使用 patches/stage.patch 改动 Go 源码，包括动画节奏、悬停放大、双击桌面、壁纸命中和计时诊断。使用 STAGEMANAGER_DATA_DIR 隔离配置和窗口停放记录。
 - DeskFold 是独立 C# 程序。它通过停放记录感知窗口回到前台，自行处理居中、缩放、文件夹分组和壁纸折射。桌面文件和缓存不入库。
 
+## 台前调度对话框重绘
+
+独立补丁 `patches/stage-dialog-repaint.patch` 修复标准 Win32 对话框（`#32770`）从屏幕外返回时背景残留的问题。普通窗口继续沿用原有动画。升级时可独立比对上游是否已修复。
+
+在交互式 Windows 桌面做像素回归时，将 `tests/paintprobe_test.go` 复制到打过补丁的临时源码 `stage_mgr_go/internal/parking/` 下。在 `stage_mgr_go` 运行以下命令。测试创建两个临时对话框和一个子控件，模拟背景内容失效，检查 40 轮切换后的背景颜色。黑色高对比度主题可能跳过测试，请检查是否实际执行。
+
+    go test -tags dialogprobe ./internal/parking -run TestDialogPaintProbe -count=1 -v
+
 ## 上游同步
 
 GitHub Actions 每六小时查看两个上游稳定 Release。发现新版时在临时目录重放补丁。能反向校验的已合入补丁可以跳过，其他冲突须人工解决。候选构建只有仓库读取权限，不接触签名密钥，不能发布。CI 的定时任务可能延迟。

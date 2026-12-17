@@ -38,7 +38,7 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
 }
 $series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch","$repo/patches/native-panels.patch")
 New-PatchedSource $WinSource $rust "$work/rust" $series '3866d3b80fc54660f01dbf3713be331c12349cd6'
-New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch") '37232577c8522cf774a107f742101c3f552fed44'
+New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch") 'a697e6b38496079c4d7deecf08e7e266afe8aeab'
 if($CheckOnly){return}
 Push-Location "$work/rust"
 try{

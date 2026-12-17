@@ -53,6 +53,7 @@ Section -Prepare
  Delete "$INSTDIR\part2.on"
  Delete "$INSTDIR\updates.on"
  Delete "${MENU}\Rust 任务管理器.lnk"
+ Delete "${MENU}\台前调度.lnk"
  DeleteRegValue HKCU "${RUNKEY}" "YoloDesktop"
  SetOutPath "$INSTDIR\licenses"
  File "LICENSE"
@@ -75,6 +76,7 @@ SectionEnd
 Section "台前调度  /  左侧窗口切换" Stage
  File "${BIN}\StageManagerForWindows.exe"
  !insertmacro Flag part1
+ CreateShortcut "${MENU}\台前调度.lnk" "$INSTDIR\DesktopControl.exe" "--stage" "$INSTDIR\StageManagerForWindows.exe"
 SectionEnd
 Section "DeskFold  /  桌面抽屉和缩放" Drawer
  File "${BIN}\DeskFold.exe"
@@ -196,6 +198,7 @@ Section "Uninstall"
  Delete "${MENU}\退出并恢复桌面.lnk"
  Delete "${MENU}\检查更新.lnk"
  Delete "${MENU}\Rust 任务管理器.lnk"
+ Delete "${MENU}\台前调度.lnk"
  RMDir "${MENU}"
  Delete "$LOCALAPPDATA\YoloDesktop\notified.txt"
  Delete "$INSTDIR\topbar.exe"

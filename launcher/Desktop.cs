@@ -184,6 +184,16 @@ class Desktop {
     return 0;
    }
    if(mode=="--check"){Fetch(true);return 0;}
+   if(mode=="--stage"){
+    var path=Path.Combine(bin,files[1]);
+    if(!Has("part1")||!File.Exists(path))throw new Exception("请先安装台前调度组件。");
+    if(Running(1).Any(p=>!Own(p)))throw new Exception("请先退出其他位置运行的台前调度。");
+    // A second launch asks the existing instance to show Settings.
+    using(var p=Start(path,"")){
+     if(p.WaitForExit(550)&&p.ExitCode!=0)throw new Exception("台前调度启动失败。");
+    }
+    return 0;
+   }
    if(mode=="--stop"){Stop();return 0;}
    if(mode=="--probe"){
     for(int i=0;i<3;i++)if(args.Contains(i.ToString())&&Running(i).Any(p=>!Own(p)))return 10+i;

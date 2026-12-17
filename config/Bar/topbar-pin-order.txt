@@ -1,7 +1,6 @@
-Google Chrome.lnk
+Chrome.lnk
 Claude.lnk
 Chatgpt.lnk
-Antigravity.lnk
 Cindy.lnk
 Herdr.lnk
 Muse.lnk

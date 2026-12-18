@@ -12,3 +12,4 @@ wpods.exe
 cloudmusic.exe
 gameviewer.exe
 weixin.exe
+qq.exe

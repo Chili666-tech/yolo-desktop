@@ -71,6 +71,7 @@ SectionEnd
 !macroend
 Section "WinRust  /  悬浮底栏、灵动岛" Bar
  File "${BIN}\topbar.exe"
+ File "${BIN}\oxid-settings.exe"
  !insertmacro Flag part0
 SectionEnd
 Section "台前调度  /  左侧窗口切换" Stage
@@ -202,6 +203,7 @@ Section "Uninstall"
  RMDir "${MENU}"
  Delete "$LOCALAPPDATA\YoloDesktop\notified.txt"
  Delete "$INSTDIR\topbar.exe"
+ Delete "$INSTDIR\oxid-settings.exe"
  Delete "$INSTDIR\StageManagerForWindows.exe"
  Delete "$INSTDIR\DeskFold.exe"
  Delete "$INSTDIR\rtaskmgr-win32.exe"

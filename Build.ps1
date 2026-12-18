@@ -37,14 +37,14 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
  }finally{Pop-Location}
 }
 $series=Get-ChildItem "$repo/patches/winrust-main/*.patch" | Sort-Object Name
-New-PatchedSource $WinSource $rust "$work/rust" $series '0a2055d9fb5228bafe878f2a0457c17dd2455bfe'
+New-PatchedSource $WinSource $rust "$work/rust" $series '6b2e378d9970feef0d91dbb31110eccef3585ec2'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch") 'a8e4feeb605799e8ad13ad161eba66d21d89db98'
 if($CheckOnly){return}
 Push-Location "$work/rust"
 try{
  $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER --remap-path-prefix=$pwd=SOURCE"
  cargo build --locked --release -p topbar -p rtaskmgr-win32 -p oxid-settings
- cargo test --locked --release -p topbar -- chrome_profile pinmatch native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
+ cargo test --locked --release -p topbar -- liquid:: fade:: chrome_profile pinmatch native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
  Copy-Item target/release/topbar.exe,target/release/oxid-settings.exe,target/release/rtaskmgr-win32.exe $bin
 }finally{Pop-Location}
 Push-Location "$work/stage/stage_mgr_go"

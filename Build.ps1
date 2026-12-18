@@ -8,7 +8,7 @@ $work=Join-Path $env:TEMP ("YD-"+[guid]::NewGuid().ToString('N'))
 New-Item $work -ItemType Directory|Out-Null
 $bin=Join-Path $work 'bin'
 New-Item $bin -ItemType Directory|Out-Null
-$rust='544e8c9194aee47f280dd52441d1fbc4d0aa9f1e'
+$rust='70c5360e770ff2616b840f557eab0f437c14b1c4'
 $stage='e24e80ca597dbb317bcf3b5387da81a68fe802ab'
 if($Latest){
  $rust=(Invoke-RestMethod https://api.github.com/repos/Lemxy/WinRust/releases/latest).tag_name
@@ -36,15 +36,15 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
   if(!$Latest -and $tree -ne $expected){throw "Tree mismatch $tree"}
  }finally{Pop-Location}
 }
-$series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch","$repo/patches/native-panels.patch","$repo/patches/media-events.patch","$repo/patches/chrome-profiles.patch")
-New-PatchedSource $WinSource $rust "$work/rust" $series 'd0992c84b25b20c699f50eb2dfbccc880d2cf36b'
+$series=Get-ChildItem "$repo/patches/winrust-main/*.patch" | Sort-Object Name
+New-PatchedSource $WinSource $rust "$work/rust" $series '60ed0289695c389c61a65da09e87981c539ff3e3'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch") 'a8e4feeb605799e8ad13ad161eba66d21d89db98'
 if($CheckOnly){return}
 Push-Location "$work/rust"
 try{
  $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER --remap-path-prefix=$pwd=SOURCE"
  cargo build --locked --release -p topbar -p rtaskmgr-win32
- cargo test --locked --release -p topbar -- chrome_profile native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
+ cargo test --locked --release -p topbar -- chrome_profile pinmatch native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
  Copy-Item target/release/topbar.exe,target/release/rtaskmgr-win32.exe $bin
 }finally{Pop-Location}
 Push-Location "$work/stage/stage_mgr_go"

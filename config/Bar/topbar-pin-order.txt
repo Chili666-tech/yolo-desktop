@@ -1,4 +1,3 @@
-Chrome.lnk
 Claude.lnk
 Chatgpt.lnk
 Cindy.lnk
@@ -6,3 +5,4 @@ Herdr.lnk
 Muse.lnk
 Explorer.lnk
 Google Tasks.lnk
+google chrome.lnk

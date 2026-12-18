@@ -36,8 +36,8 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
   if(!$Latest -and $tree -ne $expected){throw "Tree mismatch $tree"}
  }finally{Pop-Location}
 }
-$series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch","$repo/patches/native-panels.patch")
-New-PatchedSource $WinSource $rust "$work/rust" $series '3866d3b80fc54660f01dbf3713be331c12349cd6'
+$series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch","$repo/patches/native-panels.patch","$repo/patches/media-events.patch")
+New-PatchedSource $WinSource $rust "$work/rust" $series '44eb77e4014a24551fe40030113b37bab037ed04'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch") 'a8e4feeb605799e8ad13ad161eba66d21d89db98'
 if($CheckOnly){return}
 Push-Location "$work/rust"

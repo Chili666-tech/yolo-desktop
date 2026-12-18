@@ -1,6 +1,5 @@
 Claude.lnk
 Chatgpt.lnk
-Cindy.lnk
 Herdr.lnk
 Muse.lnk
 Explorer.lnk

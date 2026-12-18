@@ -32,6 +32,11 @@ function Read-Setting([string]$Path,[string]$Name,[bool]$Installed){
   'Stage/settings.json' {
    $json=$text|ConvertFrom-Json -AsHashtable
    if($json.checkUpdates -ne $false){throw 'Keep component auto-update off'}
+   # Windows display device names are local to a machine and monitor layout.
+   if($json.Contains('displays')){
+    if(!$Installed){throw 'Keep display selection local'}
+    $json.Remove('displays')
+   }
    $text=$json|ConvertTo-Json -Depth 10 -Compress
   }
   'Bar/topbar-pin-order.txt' {if(($text -split "`n") -match '^(?![^()\\/:]+\.lnk$)'){throw 'Review pinned app names'}}

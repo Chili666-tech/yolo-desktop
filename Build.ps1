@@ -36,15 +36,15 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
   if(!$Latest -and $tree -ne $expected){throw "Tree mismatch $tree"}
  }finally{Pop-Location}
 }
-$series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch","$repo/patches/native-panels.patch","$repo/patches/media-events.patch")
-New-PatchedSource $WinSource $rust "$work/rust" $series '44eb77e4014a24551fe40030113b37bab037ed04'
+$series=@(Get-ChildItem "$repo/patches/winrust/*.patch"|Sort-Object Name)+@(Get-Item "$repo/patches/standalone.patch","$repo/patches/native-panels.patch","$repo/patches/media-events.patch","$repo/patches/chrome-profiles.patch")
+New-PatchedSource $WinSource $rust "$work/rust" $series 'd0992c84b25b20c699f50eb2dfbccc880d2cf36b'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch") 'a8e4feeb605799e8ad13ad161eba66d21d89db98'
 if($CheckOnly){return}
 Push-Location "$work/rust"
 try{
  $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER --remap-path-prefix=$pwd=SOURCE"
  cargo build --locked --release -p topbar -p rtaskmgr-win32
- cargo test --locked --release -p topbar -- native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
+ cargo test --locked --release -p topbar -- chrome_profile native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
  Copy-Item target/release/topbar.exe,target/release/rtaskmgr-win32.exe $bin
 }finally{Pop-Location}
 Push-Location "$work/stage/stage_mgr_go"

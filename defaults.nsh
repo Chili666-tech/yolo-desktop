@@ -23,6 +23,7 @@
  SetOutPath "$LOCALAPPDATA\YoloDesktop\Stage"
  File "config\Stage\settings.json"
  SetOutPath "$LOCALAPPDATA\YoloDesktop\WinRust"
+ File "config\WinRust\glass.txt"
  File "config\WinRust\align-left.txt"
  File "config\WinRust\alttab-monitor.txt"
  IfFileExists "$LOCALAPPDATA\YoloDesktop\WinRust\style.txt" +2 0

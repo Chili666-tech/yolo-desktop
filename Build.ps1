@@ -37,14 +37,14 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
  }finally{Pop-Location}
 }
 $series=Get-ChildItem "$repo/patches/winrust-main/*.patch" | Sort-Object Name
-New-PatchedSource $WinSource $rust "$work/rust" $series 'fca222cc3eba8c2d990d2a2d3badd5d52452021a'
-New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch","$repo/patches/stage-browser-fallback.patch","$repo/patches/stage-depth.patch") '1659a20a57be80ab79ba970db721627513598251'
+New-PatchedSource $WinSource $rust "$work/rust" $series '84d314e104c30512f4fb6acb8993235b8d17246f'
+New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch","$repo/patches/stage-browser-fallback.patch","$repo/patches/stage-depth.patch","$repo/patches/stage-restore-display.patch") 'deccd83e814439374bd941621bcd0013dd4e4112'
 if($CheckOnly){return}
 Push-Location "$work/rust"
 try{
  $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER --remap-path-prefix=$pwd=SOURCE"
  cargo build --locked --release -p topbar -p rtaskmgr-win32 -p oxid-settings
- cargo test --locked --release -p topbar -- capsule_hide fullscreen:: liquid:: fade:: chrome_profile pinmatch native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
+ cargo test --locked --release -p topbar -- custom_island dock_wake dock_scene capsule_hide fullscreen:: liquid:: fade:: chrome_profile pinmatch native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
  Copy-Item target/release/topbar.exe,target/release/oxid-settings.exe,target/release/rtaskmgr-win32.exe $bin
 }finally{Pop-Location}
 Push-Location "$work/stage/stage_mgr_go"

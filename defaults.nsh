@@ -3,6 +3,7 @@
  IfFileExists "$LOCALAPPDATA\YoloDesktop\Bar\topbar-stick.txt" +2 0
  File "config\Bar\topbar-tray.txt"
  File "config\Bar\topbar-click-preview.txt"
+ File "config\Bar\topbar-hide-delay.txt"
  File "config\Bar\topbar-island-keep-open.txt"
  File "config\Bar\topbar-island-slim.txt"
  File "config\Bar\topbar-island.txt"

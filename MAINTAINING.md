@@ -2,7 +2,7 @@
 
 ## 三个来源
 
-- WinRust 的底栏和灵动岛共用 topbar.exe，任务管理器使用 rtaskmgr-win32.exe。这个预览分支以 WinRust 主分支的固定提交为基础。构建只读取 patches/winrust-main 下的六个补丁，依次处理配置和主题、音乐和灵动岛、底栏交互、Chrome 分组、Oxid 主题兼容、悬浮胶囊玻璃。旧系列留给 0.2.4 的维护分支。
+- WinRust 的底栏和灵动岛共用 topbar.exe，任务管理器使用 rtaskmgr-win32.exe。这个预览分支以 WinRust 主分支的固定提交为基础。构建只读取 patches/winrust-main 下的七个补丁，依次处理配置和主题、音乐和灵动岛、底栏交互、Chrome 分组、Oxid 主题兼容、悬浮胶囊玻璃和智能隐藏。旧系列留给 0.2.4 的维护分支。
 - Stage Manager for Windows 使用 patches/stage.patch 改动 Go 源码，包括动画节奏、悬停放大、双击桌面、壁纸命中和计时诊断。使用 STAGEMANAGER_DATA_DIR 隔离配置和窗口停放记录。
 - DeskFold 是独立 C# 程序。它通过停放记录感知窗口回到前台，自行处理居中、缩放、文件夹分组和壁纸折射。桌面文件和缓存不入库。
 
@@ -29,6 +29,10 @@
     go test -tags browserprobe ./internal/parking -run TestMaximizedBrowserReflow -count=1 -v
 
 再用独立 Edge 配置、WinRust 底栏和普通测试窗口交替切换。确认最大化与还原两种状态都能收起，切回保留原大小。可在切换动画结束后将测试浏览器移回原坐标且保持后台，验证缩略图和真实窗口同步。上游修复后可独立移除此补丁重测。
+
+如果 Chromium 补移后再次返回，stage-browser-fallback.patch 会将它最小化，并为原窗口保留预览。验收时确认点左侧卡片能恢复最大化窗口。检查窗口所属进程，避免窗口句柄复用后误操作。
+
+底栏智能隐藏用第七个补丁检测露出的最大化窗口。config/Bar/topbar-hide-delay.txt 默认值为 110 毫秒，安装器仅补缺失文件。升级回归要检查已有延迟、贴底唤回、悬停、移出、最大化与 F11。
 
 ## Chrome 配置与本机显示器
 

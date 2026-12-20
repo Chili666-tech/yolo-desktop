@@ -9,7 +9,7 @@
 
 - 上游候选优先放 `09-dock-dpi-backdrop.patch`、`10-dock-wake.patch` 和 `13-pin-restore.patch`。它们分别修复 DPI 与背景刷新、按点击屏幕唤醒窗口、失效固定项处理。提交前要拆成不依赖个人路径的最小补丁。
 - `02-media-island.patch`、`03-dock-controls.patch`、`11-island-controls.patch` 和 `12-player-and-tray.patch` 需要先拆出通用 bug 修复，再把歌词、播放器名单、托盘偏好留在本地模块。
-- `01-storage-theme.patch`、`04-chrome-profiles.patch`、`05-oxid-integration.patch`、`06-capsule-glass.patch`、`07-capsule-hide.patch`、`08-tray-palette.patch`、`14-tray-pocket-direct.patch`、`15-virtual-desktop-direct.patch` 和 `16-fullscreen-desktop-peek.patch`、`17-fullscreen-space-cycle.patch` 和 `18-tray-flicker.patch` 属于本机偏好或组合体验，继续作为 Mod 维护。
+- `01-storage-theme.patch`、`04-chrome-profiles.patch`、`05-oxid-integration.patch`、`06-capsule-glass.patch`、`07-capsule-hide.patch`、`08-tray-palette.patch`、`14-tray-pocket-direct.patch`、`15-virtual-desktop-direct.patch` 和 `16-fullscreen-desktop-peek.patch`、`17-fullscreen-space-cycle.patch`、`18-tray-flicker.patch` 和 `19-global-fullscreen-hotkey.patch` 属于本机偏好或组合体验，继续作为 Mod 维护。
 - 同步顺序固定为先拉上游，再应用公共补丁，最后应用个人 Mod。上游已经吸收的公共补丁从本地序列移除，避免重复维护。当前 v0.8.7 候选因源码重组仍需逐补丁适配，暂不强合并。
 
 ## 台前调度对话框重绘
@@ -82,7 +82,7 @@
 
 第十五个补丁接管 Ctrl+Win+左/右。它优先使用 winvd 的虚拟桌面 API，失败时回退原来的系统输入路径。全屏窗口返回桌面属于单独的快捷键功能，不能和新建虚拟桌面混为一个状态。
 
-第十六个补丁曾把 Win+F11 作为独立的桌面显示切换。第十七个补丁已移除这层拦截，保留 Windows 原生行为，并用 Ctrl+Shift+左右在当前屏幕的全屏窗口之间切换。只有检测到全屏窗口时才接管，单个全屏窗口可在全屏与桌面之间切换。第十八个补丁把托盘图标动画和托盘布局刷新分开，避免每帧动画重建菜单。
+第十六个补丁曾把 Win+F11 作为独立的桌面显示切换。第十七个补丁已移除这层拦截，保留 Windows 原生行为，并用 Ctrl+Shift+左右在当前屏幕的全屏窗口之间切换。只有检测到全屏窗口时才接管，单个全屏窗口可在全屏与桌面之间切换。第十八个补丁把托盘图标动画和托盘布局刷新分开，避免每帧动画重建菜单。第十九个补丁用 Windows 全局热键注册 Ctrl+Shift+左右，注册失败时才回退低级钩子。
 
 回归时在隔离环境同时保留失效快捷方式、旧备份、排序记录和重复取消记录，连续启动两次。检查已取消的入口消失，同一程序的其他配置保留，重新固定的入口仍可见，Windows 快捷方式保持原样。
 

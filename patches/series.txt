@@ -26,4 +26,4 @@ media-events.patch  Coalesce duplicate media events and reduce steady-state play
 chrome-profiles.patch  Group the default Chrome profile with its launcher and use local profile icons
 23-fullscreen-space-cycle  Personal: Ctrl+Shift+Arrow switches full-screen spaces without intercepting Win+F11
 24-tray-flicker  Tray: avoid rebuilding menu for icon-only animation frames
-23-fullscreen-space-cycle  Personal: Ctrl+Shift+Arrow switches full-screen spaces without intercepting Win+F11
+25-global-fullscreen-hotkey  Register Ctrl+Shift+Arrow with Windows and retain a conditional fallback

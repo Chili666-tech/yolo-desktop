@@ -1,0 +1,137 @@
+diff --git a/plugins/topbar/src/main.rs b/plugins/topbar/src/main.rs
+index ac28ee4..0e56295 100644
+--- a/plugins/topbar/src/main.rs
++++ b/plugins/topbar/src/main.rs
+@@ -867,6 +867,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
+             winrust_common::fg::take_foreground(hwnd);
+             return 0;
+         }
++        WM_HOTKEY if wp == run::FULLSCREEN_HOTKEY_LEFT => {
++            run::fullscreen_hotkey(-1);
++            return 0;
++        }
++        WM_HOTKEY if wp == run::FULLSCREEN_HOTKEY_RIGHT => {
++            run::fullscreen_hotkey(1);
++            return 0;
++        }
+         WM_PAINT => paint(hwnd),
+         WM_ERASEBKGND => return 1,
+         WM_TIMER if wp == favorites::VERIFY => favorites::verify(),
+@@ -1163,6 +1171,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
+             if work_area_drifted() && may_fix_drift() { fix_work_area_drift(hwnd); }
+         }
+         WM_DESTROY => {
++            UnregisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_LEFT as i32);
++            UnregisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_RIGHT as i32);
++            run::FULLSCREEN_REGISTERED.store(false, Relaxed);
+             menubar::close();
+             lang::stop();
+             let mut ab: APPBARDATA = zeroed();
+@@ -1295,6 +1306,17 @@ fn main() {
+         let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, hCursor: LoadCursorW(null_mut(), IDC_ARROW), lpszClassName: class.as_ptr(), ..zeroed() };
+         RegisterClassW(&wc);
+         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, class.as_ptr(), class.as_ptr(), WS_POPUP, 0, 0, GetSystemMetrics(SM_CXSCREEN), bar_h(), null_mut(), null_mut(), hi, null());
++        // Register the Mac-style full-screen-space chord globally. When another program owns it,
++        // the low-level hook remains available as a conditional fallback.
++        let hotkey_mods = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT;
++        let left_hotkey = RegisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_LEFT as i32, hotkey_mods, VK_LEFT as u32) != 0;
++        let right_hotkey = RegisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_RIGHT as i32, hotkey_mods, VK_RIGHT as u32) != 0;
++        if left_hotkey && right_hotkey {
++            run::FULLSCREEN_REGISTERED.store(true, Relaxed);
++        } else {
++            if left_hotkey { UnregisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_LEFT as i32); }
++            if right_hotkey { UnregisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_RIGHT as i32); }
++        }
+         // Our own Shell_TrayWnd (hidden, topmost, so apps find it before explorer's): apps register their tray icons here.
+         let tc = wide("Shell_TrayWnd");
+         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hi, lpszClassName: tc.as_ptr(), ..zeroed() });
+diff --git a/plugins/topbar/src/run.rs b/plugins/topbar/src/run.rs
+index bbe913b..bc4d2dd 100644
+--- a/plugins/topbar/src/run.rs
++++ b/plugins/topbar/src/run.rs
+@@ -11,6 +11,9 @@ static WIN_HELD: AtomicU32 = AtomicU32::new(0); // Win+key still down: auto-repe
+ static PREV_DESKTOP: AtomicUsize = AtomicUsize::new(usize::MAX);
+ static FULLSCREEN_HELD: AtomicU32 = AtomicU32::new(0);
+ static FULLSCREEN_DESKTOP: AtomicBool = AtomicBool::new(false);
++pub(super) static FULLSCREEN_REGISTERED: AtomicBool = AtomicBool::new(false);
++pub(super) const FULLSCREEN_HOTKEY_LEFT: usize = 0x6201;
++pub(super) const FULLSCREEN_HOTKEY_RIGHT: usize = 0x6202;
+ 
+ /// The Win keys Windows still holds down although their release already went by.
+ fn stuck_win(seen: u8, system: u8) -> u8 {
+@@ -199,33 +202,13 @@ unsafe fn fullscreen_windows() -> Vec<HWND> {
+     scan.windows
+ }
+ 
+-unsafe fn direct_fullscreen_arrow(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
+-    let down = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
+-    let arrow = match k.vkCode as u16 {
+-        VK_LEFT => -1isize,
+-        VK_RIGHT => 1isize,
+-        _ => return false,
+-    };
+-    if k.flags & LLKHF_INJECTED != 0 || REMOTE_FG.load(Relaxed) {
+-        return false;
+-    }
+-    let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+-    if !held(VK_CONTROL) || !held(VK_SHIFT) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) {
+-        return false;
+-    }
+-    if !down {
+-        return FULLSCREEN_HELD.swap(0, Relaxed) == k.vkCode;
+-    }
+-    if FULLSCREEN_HELD.swap(k.vkCode, Relaxed) == k.vkCode {
+-        return true;
+-    }
++unsafe fn cycle_fullscreen(arrow: isize) -> bool {
+     let windows = fullscreen_windows();
+     if windows.is_empty() {
+         if FULLSCREEN_DESKTOP.swap(false, Relaxed) {
+             std::thread::spawn(winrust_common::desktop::toggle);
+             return true;
+         }
+-        FULLSCREEN_HELD.store(0, Relaxed);
+         return false;
+     }
+     let fg = GetForegroundWindow();
+@@ -252,6 +235,40 @@ unsafe fn direct_fullscreen_arrow(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
+     }
+     true
+ }
++
++pub(super) unsafe fn fullscreen_hotkey(arrow: isize) {
++    let _ = cycle_fullscreen(arrow);
++}
++
++unsafe fn direct_fullscreen_arrow(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
++    if FULLSCREEN_REGISTERED.load(Relaxed) {
++        return false;
++    }
++    let down = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
++    let arrow = match k.vkCode as u16 {
++        VK_LEFT => -1isize,
++        VK_RIGHT => 1isize,
++        _ => return false,
++    };
++    if k.flags & LLKHF_INJECTED != 0 || REMOTE_FG.load(Relaxed) {
++        return false;
++    }
++    let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
++    if !held(VK_CONTROL) || !held(VK_SHIFT) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) {
++        return false;
++    }
++    if !down {
++        return FULLSCREEN_HELD.swap(0, Relaxed) == k.vkCode;
++    }
++    if FULLSCREEN_HELD.swap(k.vkCode, Relaxed) == k.vkCode {
++        return true;
++    }
++    if !cycle_fullscreen(arrow) {
++        FULLSCREEN_HELD.store(0, Relaxed);
++        return false;
++    }
++    true
++}
+ /// The Windows "Run" box. `rundll32 shell32.dll,#61` cannot do it: ordinal 61 is RunFileDlg(hwnd, icon, dir, title,
+ /// prompt, flags) and rundll32 passes other arguments. Its own thread: the box runs a modal loop until closed.
+ pub(crate) fn run_dialog() {

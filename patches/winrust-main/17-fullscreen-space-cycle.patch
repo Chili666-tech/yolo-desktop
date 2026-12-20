@@ -1,0 +1,152 @@
+diff --git a/plugins/topbar/src/run.rs b/plugins/topbar/src/run.rs
+index 3ef3c82..bbe913b 100644
+--- a/plugins/topbar/src/run.rs
++++ b/plugins/topbar/src/run.rs
+@@ -9,6 +9,8 @@ static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
+ static WIN_DOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // LWin 1, RWin 2, from every event the hook sees
+ static WIN_HELD: AtomicU32 = AtomicU32::new(0); // Win+key still down: auto-repeat must not re-fire the action
+ static PREV_DESKTOP: AtomicUsize = AtomicUsize::new(usize::MAX);
++static FULLSCREEN_HELD: AtomicU32 = AtomicU32::new(0);
++static FULLSCREEN_DESKTOP: AtomicBool = AtomicBool::new(false);
+ 
+ /// The Win keys Windows still holds down although their release already went by.
+ fn stuck_win(seen: u8, system: u8) -> u8 {
+@@ -140,23 +142,114 @@ unsafe fn direct_desktop_arrow(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
+     std::thread::spawn(move || switch_desktop(target));
+     true
+ }
+-/// Win+F11 is the separate "show desktop" action. It minimizes and restores the current
+-/// window set without changing the virtual-desktop index used by Ctrl+Win+Arrow.
+-unsafe fn direct_desktop_peek(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
++/// Full-screen windows are treated as macOS-style spaces. Ctrl+Shift+Left/Right cycles
++/// the borderless full-screen windows on the current monitor. With one full-screen window,
++/// the same chord toggles that window and the desktop, matching the single-app space case.
++struct FullscreenScan {
++    monitor: HMONITOR,
++    monitor_rect: RECT,
++    windows: Vec<HWND>,
++}
++
++unsafe extern "system" fn collect_fullscreen_window(hwnd: HWND, lp: LPARAM) -> i32 {
++    let scan = &mut *(lp as *mut FullscreenScan);
++    if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || GetWindow(hwnd, GW_OWNER) != null_mut() {
++        return 1;
++    }
++    if hwnd == BAR.load(Relaxed) as HWND || hwnd == menubar::window() {
++        return 1;
++    }
++    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
++    if !apps::app_style(ex) {
++        return 1;
++    }
++    let mut cloaked = 0u32;
++    DwmGetWindowAttribute(hwnd, 14, &mut cloaked as *mut _ as *mut _, 4);
++    if cloaked != 0 || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != scan.monitor {
++        return 1;
++    }
++    let mut rect: RECT = zeroed();
++    if GetWindowRect(hwnd, &mut rect) == 0 {
++        return 1;
++    }
++    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
++    let caption = style & WS_CAPTION == WS_CAPTION;
++    if fullscreen::covers_monitor(rect, scan.monitor_rect, caption, IsZoomed(hwnd) != 0) {
++        scan.windows.push(hwnd);
++    }
++    1
++}
++
++unsafe fn fullscreen_windows() -> Vec<HWND> {
++    let fg = GetForegroundWindow();
++    if fg.is_null() {
++        return Vec::new();
++    }
++    let monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
++    if monitor.is_null() {
++        return Vec::new();
++    }
++    let mut info: MONITORINFO = zeroed();
++    info.cbSize = size_of::<MONITORINFO>() as u32;
++    if GetMonitorInfoW(monitor, &mut info) == 0 {
++        return Vec::new();
++    }
++    let mut scan = FullscreenScan { monitor, monitor_rect: info.rcMonitor, windows: Vec::new() };
++    EnumWindows(Some(collect_fullscreen_window), &mut scan as *mut _ as LPARAM);
++    scan.windows
++}
++
++unsafe fn direct_fullscreen_arrow(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
+     let down = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
+-    if k.vkCode as u16 != VK_F11 || k.flags & LLKHF_INJECTED != 0 || REMOTE_FG.load(Relaxed) {
++    let arrow = match k.vkCode as u16 {
++        VK_LEFT => -1isize,
++        VK_RIGHT => 1isize,
++        _ => return false,
++    };
++    if k.flags & LLKHF_INJECTED != 0 || REMOTE_FG.load(Relaxed) {
+         return false;
+     }
+     let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+-    if !(held(VK_LWIN) || held(VK_RWIN)) || held(VK_CONTROL) || held(VK_MENU) || held(VK_SHIFT) {
++    if !held(VK_CONTROL) || !held(VK_SHIFT) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) {
+         return false;
+     }
+     if !down {
+-        if WIN_HELD.load(Relaxed) == k.vkCode { WIN_HELD.store(0, Relaxed); }
++        return FULLSCREEN_HELD.swap(0, Relaxed) == k.vkCode;
++    }
++    if FULLSCREEN_HELD.swap(k.vkCode, Relaxed) == k.vkCode {
+         return true;
+     }
+-    if WIN_HELD.swap(k.vkCode, Relaxed) == k.vkCode { return true; }
+-    std::thread::spawn(winrust_common::desktop::toggle);
++    let windows = fullscreen_windows();
++    if windows.is_empty() {
++        if FULLSCREEN_DESKTOP.swap(false, Relaxed) {
++            std::thread::spawn(winrust_common::desktop::toggle);
++            return true;
++        }
++        FULLSCREEN_HELD.store(0, Relaxed);
++        return false;
++    }
++    let fg = GetForegroundWindow();
++    let target = if windows.len() == 1 {
++        if windows[0] == fg {
++            FULLSCREEN_DESKTOP.store(true, Relaxed);
++            std::thread::spawn(winrust_common::desktop::toggle);
++            return true;
++        }
++        Some(windows[0])
++    } else {
++        let current = windows.iter().position(|&hwnd| hwnd == fg);
++        let index = current.unwrap_or(if arrow < 0 { 0 } else { windows.len() - 1 });
++        let next = if arrow < 0 {
++            (index + windows.len() - 1) % windows.len()
++        } else {
++            (index + 1) % windows.len()
++        };
++        Some(windows[next])
++    };
++    if let Some(target) = target {
++        let target = target as isize;
++        std::thread::spawn(move || unsafe { bring(target as HWND) });
++    }
+     true
+ }
+ /// The Windows "Run" box. `rundll32 shell32.dll,#61` cannot do it: ordinal 61 is RunFileDlg(hwnd, icon, dir, title,
+@@ -191,13 +284,13 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
+     if EXPLORER_UP.load(Relaxed) {
+         if n >= 0 {
+             let k = &*(l as *const KBDLLHOOKSTRUCT);
+-            if direct_desktop_arrow(k, w) || direct_desktop_peek(k, w) { return 1; }
++            if direct_fullscreen_arrow(k, w) || direct_desktop_arrow(k, w) { return 1; }
+         }
+         return CallNextHookEx(null_mut(), n, w, l);
+     }
+     if n >= 0 {
+         let k = &*(l as *const KBDLLHOOKSTRUCT);
+-        if direct_desktop_arrow(k, w) || direct_desktop_peek(k, w) { return 1; }
++        if direct_fullscreen_arrow(k, w) || direct_desktop_arrow(k, w) { return 1; }
+         let down0 = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
+         // the settings window waits for the new screenshot hotkey
+         if down0 && settings::record_key(k.vkCode) {

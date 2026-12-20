@@ -24,5 +24,6 @@ standalone.patch  Per-user settings and isolated files
 native-panels.patch  Windows quick settings, mixer, Bluetooth, calendar and input
 media-events.patch  Coalesce duplicate media events and reduce steady-state playback redraws
 chrome-profiles.patch  Group the default Chrome profile with its launcher and use local profile icons
-
+23-fullscreen-space-cycle  Personal: Ctrl+Shift+Arrow switches full-screen spaces without intercepting Win+F11
 24-tray-flicker  Tray: avoid rebuilding menu for icon-only animation frames
+23-fullscreen-space-cycle  Personal: Ctrl+Shift+Arrow switches full-screen spaces without intercepting Win+F11

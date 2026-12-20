@@ -2,9 +2,15 @@
 
 ## 三个来源
 
-- WinRust 的底栏和灵动岛共用 topbar.exe，任务管理器使用 rtaskmgr-win32.exe。这个预览分支以 WinRust 主分支的固定提交为基础。构建只读取 patches/winrust-main 下的十四个补丁，依次处理配置和主题、音乐和灵动岛、底栏交互、Chrome 分组、Oxid 主题兼容、悬浮胶囊玻璃、智能隐藏、托盘弹窗、缩放和背景更新、跨屏唤醒、灵动岛音乐控制、播放器绑定和常驻托盘、取消固定后的恢复处理、托盘三点直开和中键固定。旧系列留给 0.2.4 的维护分支。
+- WinRust 的底栏和灵动岛共用 topbar.exe，任务管理器使用 rtaskmgr-win32.exe。这个预览分支以 WinRust 主分支的固定提交为基础。构建只读取 patches/winrust-main 下的十六个补丁，依次处理配置和主题、音乐和灵动岛、底栏交互、Chrome 分组、Oxid 主题兼容、悬浮胶囊玻璃、智能隐藏、托盘弹窗、缩放和背景更新、跨屏唤醒、灵动岛音乐控制、播放器绑定和常驻托盘、取消固定后的恢复处理、托盘三点直开和中键固定、虚拟桌面直切和全屏回桌面。旧系列留给 0.2.4 的维护分支。
 - Stage Manager for Windows 使用 patches/stage.patch 改动 Go 源码，包括动画节奏、悬停放大、双击桌面、壁纸命中和计时诊断。使用 STAGEMANAGER_DATA_DIR 隔离配置和窗口停放记录。
 - DeskFold 是独立 C# 程序。它通过停放记录感知窗口回到前台，自行处理居中、缩放、文件夹分组和壁纸折射。桌面文件和缓存不入库。
+## 上游同步与 PR 边界
+
+- 上游候选优先放 `09-dock-dpi-backdrop.patch`、`10-dock-wake.patch` 和 `13-pin-restore.patch`。它们分别修复 DPI 与背景刷新、按点击屏幕唤醒窗口、失效固定项处理。提交前要拆成不依赖个人路径的最小补丁。
+- `02-media-island.patch`、`03-dock-controls.patch`、`11-island-controls.patch` 和 `12-player-and-tray.patch` 需要先拆出通用 bug 修复，再把歌词、播放器名单、托盘偏好留在本地模块。
+- `01-storage-theme.patch`、`04-chrome-profiles.patch`、`05-oxid-integration.patch`、`06-capsule-glass.patch`、`07-capsule-hide.patch`、`08-tray-palette.patch`、`14-tray-pocket-direct.patch`、`15-virtual-desktop-direct.patch` 和 `16-fullscreen-desktop-peek.patch` 属于本机偏好或组合体验，继续作为 Mod 维护。
+- 同步顺序固定为先拉上游，再应用公共补丁，最后应用个人 Mod。上游已经吸收的公共补丁从本地序列移除，避免重复维护。当前 v0.8.7 候选因源码重组仍需逐补丁适配，暂不强合并。
 
 ## 台前调度对话框重绘
 
@@ -73,6 +79,10 @@
 第十三个补丁合并 Windows 快捷方式、系统固定记录和本地新增的固定项后，按目标程序与启动参数一起检查取消记录。同一浏览器的各个配置独立处理。底栏只读 Windows 快捷方式，不再把旧备份写回 Windows。新固定的快捷方式放在 Bar/topbar-taskband/local，重新固定时清除对应的取消记录。
 
 第十四个补丁将托盘三点按钮改为直接展开全部可见托盘图标，去掉再次进入管理列表的中间步骤。展开面板里的图标继续支持中键固定到 Dock，左键仍按原应用唤醒逻辑处理。
+
+第十五个补丁接管 Ctrl+Win+左/右。它优先使用 winvd 的虚拟桌面 API，失败时回退原来的系统输入路径。全屏窗口返回桌面属于单独的快捷键功能，不能和新建虚拟桌面混为一个状态。
+
+第十六个补丁把 Win+F11 作为独立的桌面显示切换。它只最小化和恢复当前窗口集合，不改变虚拟桌面编号。
 
 回归时在隔离环境同时保留失效快捷方式、旧备份、排序记录和重复取消记录，连续启动两次。检查已取消的入口消失，同一程序的其他配置保留，重新固定的入口仍可见，Windows 快捷方式保持原样。
 

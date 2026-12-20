@@ -75,6 +75,10 @@ index 0000000..9068a8d
 +    let id=pid(w);
 +    if id==0 {return}
 +    let live=MonitorFromWindow(w,MONITOR_DEFAULTTONULL);
++    // A live window belongs to its current monitor. Do not drag it to the
++    // monitor where a duplicated pin happened to be clicked. Only a newly
++    // launched or fully parked window uses the click location.
++    let display = if !live.is_null() { live } else { display };
 +    // Let Stage return a parked window and let Windows restore a minimized
 +    // one first. Moving a parking spot would lose the saved normal bounds.
 +    if !live.is_null() && live!=display && IsIconic(w)==0 {

@@ -2,14 +2,14 @@
 
 ## 三个来源
 
-- WinRust 的底栏和灵动岛共用 topbar.exe，任务管理器使用 rtaskmgr-win32.exe。这个预览分支以 WinRust 主分支的固定提交为基础。构建只读取 patches/winrust-main 下的十六个补丁，依次处理配置和主题、音乐和灵动岛、底栏交互、Chrome 分组、Oxid 主题兼容、悬浮胶囊玻璃、智能隐藏、托盘弹窗、缩放和背景更新、跨屏唤醒、灵动岛音乐控制、播放器绑定和常驻托盘、取消固定后的恢复处理、托盘三点直开和中键固定、虚拟桌面直切和全屏回桌面。旧系列留给 0.2.4 的维护分支。
+- WinRust 的底栏和灵动岛共用 topbar.exe，任务管理器使用 rtaskmgr-win32.exe。这个预览分支以 WinRust 主分支的固定提交为基础。构建读取 patches/winrust-main 下的补丁，依次处理配置和主题、音乐和灵动岛、底栏交互、Chrome 分组、Oxid 主题兼容、悬浮胶囊玻璃、智能隐藏、托盘弹窗、缩放和背景更新、跨屏唤醒、灵动岛音乐控制、播放器绑定和常驻托盘、取消固定后的恢复处理、托盘三点直开、中键固定和虚拟桌面直切。旧系列留给 0.2.4 的维护分支。
 - Stage Manager for Windows 使用 patches/stage.patch 改动 Go 源码，包括动画节奏、悬停放大、双击桌面、壁纸命中和计时诊断。使用 STAGEMANAGER_DATA_DIR 隔离配置和窗口停放记录。
 - DeskFold 是独立 C# 程序。它通过停放记录感知窗口回到前台，自行处理居中、缩放、文件夹分组和壁纸折射。桌面文件和缓存不入库。
 ## 上游同步与 PR 边界
 
 - 上游候选优先放 `09-dock-dpi-backdrop.patch`、`10-dock-wake.patch` 和 `13-pin-restore.patch`。它们分别修复 DPI 与背景刷新、按点击屏幕唤醒窗口、失效固定项处理。提交前要拆成不依赖个人路径的最小补丁。
 - `02-media-island.patch`、`03-dock-controls.patch`、`11-island-controls.patch` 和 `12-player-and-tray.patch` 需要先拆出通用 bug 修复，再把歌词、播放器名单、托盘偏好留在本地模块。
-- `01-storage-theme.patch`、`04-chrome-profiles.patch`、`05-oxid-integration.patch`、`06-capsule-glass.patch`、`07-capsule-hide.patch`、`08-tray-palette.patch`、`14-tray-pocket-direct.patch`、`15-virtual-desktop-direct.patch` 和 `16-fullscreen-desktop-peek.patch`、`17-fullscreen-space-cycle.patch`、`18-tray-flicker.patch`、`19-global-fullscreen-hotkey.patch`、`20-mac-fullscreen-spaces.patch` 和 `21-win-alt-fullscreen.patch` 属于本机偏好或组合体验，继续作为 Mod 维护。
+- `01-storage-theme.patch`、`04-chrome-profiles.patch`、`05-oxid-integration.patch`、`06-capsule-glass.patch`、`07-capsule-hide.patch`、`08-tray-palette.patch`、`14-tray-pocket-direct.patch`、`15-virtual-desktop-direct.patch`、`16-fullscreen-desktop-peek.patch` 和 `18-tray-flicker.patch` 属于本机偏好或组合体验，继续作为 Mod 维护。Win+左右不再注册自定义行为。
 - 同步顺序固定为先拉上游，再应用公共补丁，最后应用个人 Mod。上游已经吸收的公共补丁从本地序列移除，避免重复维护。当前 v0.8.7 候选因源码重组仍需逐补丁适配，暂不强合并。
 
 ## 台前调度对话框重绘
@@ -82,7 +82,7 @@
 
 第十五个补丁接管 Ctrl+Win+左/右。它优先使用 winvd 的虚拟桌面 API，失败时回退原来的系统输入路径。全屏窗口返回桌面属于单独的快捷键功能，不能和新建虚拟桌面混为一个状态。
 
-第十六个补丁曾把 Win+F11 作为独立的桌面显示切换。第十七个补丁已移除这层拦截，保留 Windows 原生行为，并用 Ctrl+Shift+左右在当前屏幕的全屏窗口之间切换。只有检测到全屏窗口时才接管，单个全屏窗口可在全屏与桌面之间切换。第十八个补丁把托盘图标动画和托盘布局刷新分开，避免每帧动画重建菜单。第十九个补丁用 Windows 全局热键注册 Ctrl+左右，第二十个补丁保留已经进入全屏空间的窗口。第二十一个补丁改用 Win+Alt+左右，并在单个全屏窗口时发送 F11 退出全屏，避免清空台前调度舞台。
+第十六个补丁曾把 Win+F11 作为独立的桌面显示切换，当前保留 Windows 原生行为。第十八个补丁把托盘图标动画和托盘布局刷新分开，避免每帧动画重建菜单。Win+左右不再注册自定义快捷键。台前调度默认只管理主显示器。
 
 回归时在隔离环境同时保留失效快捷方式、旧备份、排序记录和重复取消记录，连续启动两次。检查已取消的入口消失，同一程序的其他配置保留，重新固定的入口仍可见，Windows 快捷方式保持原样。
 
@@ -130,3 +130,7 @@ Windows x64、PowerShell 7.3+、Git、Rust stable MSVC、VS C++ Build Tools、Wi
 ## 发布到 Gitee
 
 GitHub 主仓库发布后，将公开 main 和正式版本标签快进同步至 Gitee 的 santangai_0/yolo-desktop。避免推送试用分支、草稿和本地配置。代码同步不包含发行附件。用相同版本标签在 Gitee 创建发行版，上传刚转正的 YOLO-Desktop.exe、update.txt、SHA256SUMS.txt，禁止重新编译。分别运行 ./Install.ps1 -Source GitHub -VerifyOnly 与 ./Install.ps1 -Source Gitee -VerifyOnly，确认输出版本和哈希完全相同。Gitee 提供 releases/download/latest/update.txt，客户端仅在 GitHub 网络异常时回退，仍需通过签名和哈希验证。
+
+台前调度显示器规则
+
+台前调度只在主显示器建立舞台。副屏保留原生桌面和任务栏。Dock 唤醒已在某个显示器上的窗口时，保持窗口所在显示器，不因重复固定入口被拖到点击位置。新启动的应用才使用点击所在显示器。

@@ -16,7 +16,7 @@ new file mode 100644
 index 0000000..9068a8d
 --- /dev/null
 +++ b/plugins/topbar/src/dock_wake.rs
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,151 @@
 +//! Follow the display of an explicit Dock selection only. Alt+Tab, tray
 +//! menus, hover and background activations keep their native behaviour.
 +use super::*;

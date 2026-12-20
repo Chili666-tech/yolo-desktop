@@ -1,0 +1,64 @@
+diff --git a/plugins/topbar/src/main.rs b/plugins/topbar/src/main.rs
+index 13141a3..c69d80a 100644
+--- a/plugins/topbar/src/main.rs
++++ b/plugins/topbar/src/main.rs
+@@ -1308,7 +1308,7 @@ fn main() {
+         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, class.as_ptr(), class.as_ptr(), WS_POPUP, 0, 0, GetSystemMetrics(SM_CXSCREEN), bar_h(), null_mut(), null_mut(), hi, null());
+         // Register the Mac-style full-screen-space chord globally. When another program owns it,
+         // the low-level hook remains available as a conditional fallback.
+-        let hotkey_mods = MOD_CONTROL | MOD_NOREPEAT;
++        let hotkey_mods = MOD_ALT | MOD_WIN | MOD_NOREPEAT;
+         let left_hotkey = RegisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_LEFT as i32, hotkey_mods, VK_LEFT as u32) != 0;
+         let right_hotkey = RegisterHotKey(hwnd, run::FULLSCREEN_HOTKEY_RIGHT as i32, hotkey_mods, VK_RIGHT as u32) != 0;
+         if left_hotkey && right_hotkey {
+diff --git a/plugins/topbar/src/run.rs b/plugins/topbar/src/run.rs
+index 0880270..8f31cf6 100644
+--- a/plugins/topbar/src/run.rs
++++ b/plugins/topbar/src/run.rs
+@@ -10,7 +10,6 @@ static WIN_DOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(
+ static WIN_HELD: AtomicU32 = AtomicU32::new(0); // Win+key still down: auto-repeat must not re-fire the action
+ static PREV_DESKTOP: AtomicUsize = AtomicUsize::new(usize::MAX);
+ static FULLSCREEN_HELD: AtomicU32 = AtomicU32::new(0);
+-static FULLSCREEN_DESKTOP: AtomicBool = AtomicBool::new(false);
+ pub(super) static FULLSCREEN_REGISTERED: AtomicBool = AtomicBool::new(false);
+ pub(super) const FULLSCREEN_HOTKEY_LEFT: usize = 0x6201;
+ pub(super) const FULLSCREEN_HOTKEY_RIGHT: usize = 0x6202;
+@@ -146,7 +145,7 @@ unsafe fn direct_desktop_arrow(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
+     std::thread::spawn(move || switch_desktop(target));
+     true
+ }
+-/// Full-screen windows are treated as macOS-style spaces. Ctrl+Left/Right cycles
++/// Full-screen windows are treated as macOS-style spaces. Win+Alt+Left/Right cycles
+ /// the borderless full-screen windows on the current monitor. With one full-screen window,
+ /// the same chord toggles that window and the desktop, matching the single-app space case.
+ struct FullscreenScan {
+@@ -239,17 +238,14 @@ unsafe fn fullscreen_windows() -> Vec<HWND> {
+ unsafe fn cycle_fullscreen(arrow: isize) -> bool {
+     let windows = fullscreen_windows();
+     if windows.is_empty() {
+-        if FULLSCREEN_DESKTOP.swap(false, Relaxed) {
+-            std::thread::spawn(winrust_common::desktop::toggle);
+-            return true;
+-        }
+         return false;
+     }
+     let fg = GetForegroundWindow();
+     let target = if windows.len() == 1 {
+         if windows[0] == fg {
+-            FULLSCREEN_DESKTOP.store(true, Relaxed);
+-            std::thread::spawn(winrust_common::desktop::toggle);
++            // Leave the current app's full-screen mode in place. The previous desktop
++            // implementation minimized every window and emptied Stage Manager.
++            keys(&[VK_F11]);
+             return true;
+         }
+         Some(windows[0])
+@@ -288,7 +284,7 @@ unsafe fn direct_fullscreen_arrow(k: &KBDLLHOOKSTRUCT, w: WPARAM) -> bool {
+         return false;
+     }
+     let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+-    if !held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) {
++    if !held(VK_MENU) || !(held(VK_LWIN) || held(VK_RWIN)) || held(VK_CONTROL) || held(VK_SHIFT) {
+         return false;
+     }
+     if !down {

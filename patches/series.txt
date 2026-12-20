@@ -25,3 +25,7 @@ native-panels.patch  Windows quick settings, mixer, Bluetooth, calendar and inpu
 media-events.patch  Coalesce duplicate media events and reduce steady-state playback redraws
 chrome-profiles.patch  Group the default Chrome profile with its launcher and use local profile icons
 23-fullscreen-space-cycle  Personal: Ctrl+Shift+Arrow switches full-screen spaces without intercepting Win+F11
+24-tray-flicker  Tray: avoid rebuilding menu for icon-only animation frames
+25-global-fullscreen-hotkey  Register Ctrl+Shift+Arrow with Windows and retain a conditional fallback
+26-mac-fullscreen-spaces  Keep remembered full-screen windows as switchable Spaces
+27-win-alt-fullscreen  Use Win+Alt+Arrow and leave fullscreen without clearing Stage Manager

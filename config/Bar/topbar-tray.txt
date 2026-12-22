@@ -12,3 +12,4 @@ gameviewer.exe
 weixin.exe
 qq.exe
 orca.exe
+douyin_tray.exe

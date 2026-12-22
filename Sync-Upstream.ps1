@@ -38,6 +38,9 @@ try {
     $selected += @($manifest.patches.personal_mods | ForEach-Object { [pscustomobject]@{ name=$_; category='personal' } })
   }
   foreach ($item in $selected) {
+    # Every patch is evaluated against a clean upstream tree. The report is a
+    # migration map, not an attempt to create the old monolithic patch stack.
+    git reset --hard -q HEAD 2>&1 | Out-Null
     $path = Join-Path $repo ('patches\winrust-main\' + $item.name)
     if (!(Test-Path -LiteralPath $path)) {
       Add-Row $item.name $item.category 'missing' 'patch file not found'

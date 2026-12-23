@@ -8,6 +8,7 @@ $base=Join-Path $PSScriptRoot 'config'
 $listed=@(foreach($line in Get-Content "$PSScriptRoot/defaults.nsh","$PSScriptRoot/setup.nsi"){
  if($line -match '^\s+File "config\\([^"]+)"$'){$Matches[1].Replace('\','/')}
 })
+$listed=@($listed|Select-Object -Unique)
 $actual=@(Get-ChildItem $base -File -Recurse -Force|ForEach-Object {
  if($_.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked settings are not allowed'}
  [IO.Path]::GetRelativePath($base,$_.FullName).Replace('\','/')

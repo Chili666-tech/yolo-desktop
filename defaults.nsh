@@ -42,7 +42,6 @@
  File "config\WinRust\tray-all.txt"
  File "config\WinRust\windows-looks.txt"
  SetOutPath "$LOCALAPPDATA\YoloDesktop\WinRust\Tray"
- File "config\WinRust\Tray\cindy-original"
  File "config\WinRust\Tray\panel.ico"
 
  ; Newer WinRust builds read the auto-hide preference from ProgramData.

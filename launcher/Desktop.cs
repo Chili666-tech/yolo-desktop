@@ -71,6 +71,7 @@ class Desktop {
   using(var wc=new FeedClient()){
    var installed=new Version(Read("version.txt"));
    wc.Headers["User-Agent"]="YOLODesktop/"+installed;
+   var cacheBust="?channel=stable&ts="+DateTime.UtcNow.Ticks;
    bool mirror=mirrorOnly;
    string tag=!mirrorOnly&&(Preview()||test)?Draft():null;
    if(test&&!mirrorOnly&&tag==null)throw new InvalidDataException("Missing draft");
@@ -79,10 +80,10 @@ class Desktop {
     string tmp=At("manifest-"+Guid.NewGuid().ToString("N")+".tmp");
     try{GetDraftAsset(tag,"update.txt",tmp);manifest=File.ReadAllText(tmp);}
     finally{if(File.Exists(tmp))File.Delete(tmp);}
-   }else if(mirrorOnly)manifest=wc.DownloadString(Mirror+"latest/update.txt");
+   }else if(mirrorOnly)manifest=wc.DownloadString(Mirror+"latest/update.txt"+cacheBust);
    else{
-    try{manifest=wc.DownloadString(Repo+"/releases/latest/download/update.txt");}
-    catch(WebException){mirror=true;manifest=wc.DownloadString(Mirror+"latest/update.txt");}
+    try{manifest=wc.DownloadString(Repo+"/releases/latest/download/update.txt"+cacheBust);}
+    catch(WebException){mirror=true;manifest=wc.DownloadString(Mirror+"latest/update.txt"+cacheBust);}
    }
    string v=Verify(manifest,null);
    if(tag!=null&&tag!="v"+v)throw new InvalidDataException("草稿版本不匹配");

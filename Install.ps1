@@ -17,7 +17,7 @@ if($online){
  $sources=if($Source -eq 'Auto'){@('GitHub','Gitee')}else{@($Source)}
  foreach($site in $sources){
   try{
-   Invoke-WebRequest -UseBasicParsing $feeds[$site] -OutFile "$PackageDirectory/update.txt" -TimeoutSec 15
+   Invoke-WebRequest -UseBasicParsing ($feeds[$site] + "?channel=stable&ts=" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -OutFile "$PackageDirectory/update.txt" -TimeoutSec 15
    if([IO.File]::ReadAllText("$PackageDirectory\update.txt").Trim() -cnotmatch '^\d+\.\d+\.\d+ [A-F0-9]{64} [a-zA-Z0-9+/]+=*$'){throw 'Invalid manifest response'}
    break
   }catch{if($site -eq $sources[-1]){throw}}

@@ -68,9 +68,9 @@ index 0ceef17..d301d1a 100644
          }
      });
 +    let exe = exe_of(h);
-+    let key = exe.rsplit('\\').next().unwrap_or("");
-+    if matches!(key, "cloudmusic.exe" | "sodamusic.exe") {
-+        TAPPS.with_borrow_mut(|t| dedup_personal_player(t, key));
++    let key = exe.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
++    if matches!(key.as_str(), "cloudmusic.exe" | "sodamusic.exe") {
++        TAPPS.with_borrow_mut(|t| dedup_personal_player(t, &key));
 +    }
  }
  

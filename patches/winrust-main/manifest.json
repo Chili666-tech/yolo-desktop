@@ -45,7 +45,9 @@
       "16-fullscreen-desktop-peek.patch",
       "19-fullscreen-start-island.patch",
       "23-yolo-oxid-dock-gap.patch",
-      "24-yolo-oxid-clock-compact.patch"
+      "24-yolo-oxid-clock-compact.patch",
+      "25-player-process-tray.patch",
+      "26-player-process-tray-main.patch"
     ]
   },
   "rule": "core_candidates are reviewed for upstream PRs or a small bridge patch. personal_mods move to the yolo-layer and must not be replayed on every upstream rebase. A patch already present in upstream is skipped by Sync-Upstream.ps1."

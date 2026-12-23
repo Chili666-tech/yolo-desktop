@@ -8,6 +8,7 @@ deepseek harness.exe
 minimax code.exe
 qoder.exe
 cloudmusic.exe
+sodamusic.exe
 gameviewer.exe
 weixin.exe
 qq.exe

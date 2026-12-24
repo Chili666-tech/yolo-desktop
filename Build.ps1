@@ -40,10 +40,18 @@ New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/st
 if($CheckOnly){return}
 Push-Location "$work/rust"
 try{
- $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER --remap-path-prefix=$pwd=SOURCE"
+ $outDir='target/release'
+ if($env:YD_SHARED_TARGET){
+  # Local builds reuse one Cargo target folder so dependencies are not recompiled for every version.
+  $env:CARGO_TARGET_DIR=$env:YD_SHARED_TARGET
+  $outDir=Join-Path $env:YD_SHARED_TARGET 'release'
+  $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER"
+ }else{
+  $env:RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE=USER --remap-path-prefix=$pwd=SOURCE"
+ }
  cargo build --locked --release -p topbar -p rtaskmgr-win32 -p oxid-settings
  cargo test --locked --release -p topbar -- liquid:: fade:: chrome_profile pinmatch native_panel dock_glass tray:: clock personal::motion system_group speaker_highlight language_highlight tray_highlight lang:: island::
- Copy-Item target/release/topbar.exe,target/release/oxid-settings.exe,target/release/rtaskmgr-win32.exe $bin
+ Copy-Item (Join-Path $outDir 'topbar.exe'),(Join-Path $outDir 'oxid-settings.exe'),(Join-Path $outDir 'rtaskmgr-win32.exe') $bin
 }finally{Pop-Location}
 Push-Location "$work/stage/stage_mgr_go"
 try{

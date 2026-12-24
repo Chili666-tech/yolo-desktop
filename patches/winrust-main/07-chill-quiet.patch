@@ -412,10 +412,10 @@ index bd5795a..bc3c14f 100644
              assert_eq!(size(s, true, true, false), Size::Expanded);
 diff --git a/plugins/topbar/src/island/personal/notify.rs b/plugins/topbar/src/island/personal/notify.rs
 new file mode 100644
-index 0000000..7d8c0dc
+index 0000000..4f6dbf6
 --- /dev/null
 +++ b/plugins/topbar/src/island/personal/notify.rs
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,614 @@
 +//! Live notifications for the quiet Dynamic Island:
 +//!   1. Windows Toast notifications via `UserNotificationListener` (even when Explorer is running),
 +//!      matching WeChat, QQ (excluding QQ Music), Kettu (`sh.kettu.app`), and optional `notify_apps`.
@@ -766,26 +766,7 @@ index 0000000..7d8c0dc
 +/// Whether the Kettu desktop app is running right now. When it is not, a stale snapshot must not
 +/// look like a finished turn, and quitting Kettu must not announce fake completions.
 +fn kettu_running() -> bool {
-+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-+    unsafe {
-+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-+        if snap.is_null() || snap == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-+            return false;
-+        }
-+        let mut pe: PROCESSENTRY32W = zeroed();
-+        pe.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-+        let mut found = false;
-+        let mut ok = Process32FirstW(snap, &mut pe) != 0;
-+        while ok {
-+            if wstr_of(&pe.szExeFile).eq_ignore_ascii_case("kettu.exe") {
-+                found = true;
-+                break;
-+            }
-+            ok = Process32NextW(snap, &mut pe) != 0;
-+        }
-+        CloseHandle(snap);
-+        found
-+    }
++    crate::quick::running("Kettu.exe")
 +}
 +
 +/// Diffs one island snapshot against the previous one. Returns the ids of turns that just ended.
@@ -945,7 +926,7 @@ index 0000000..7d8c0dc
 +    }
 +}
 +
-+/// Polls both Windows Toast notifications (even with Explorer up) and local Kettu inbox.jsonl off the UI thread.
++/// Polls Windows Toast notifications, the local Kettu inbox and Kettu's island snapshot off the UI thread.
 +pub fn poll() {
 +    if BUSY.swap(true, Relaxed) {
 +        return;
@@ -1024,9 +1005,9 @@ index 0000000..7d8c0dc
 +        let mut w = KettuWatch::default();
 +        assert!(kettu_snapshot_step(&mut w, &snap(&["a", "b"], true)).is_empty()); // first look is the baseline
 +        assert!(kettu_snapshot_step(&mut w, &snap(&["a", "b"], true)).is_empty());
-+        assert_eq!(kettu_snapshot_step(&mut w, &snap(&["a"], true)), ["b"]);
++        assert_eq!(kettu_snapshot_step(&mut w, &snap(&["a"], true)), vec!["b".to_string()]);
 +        assert!(kettu_snapshot_step(&mut w, &snap(&["a"], true)).is_empty());
-+        assert_eq!(kettu_snapshot_step(&mut w, &snap(&[], true)), ["a"]);
++        assert_eq!(kettu_snapshot_step(&mut w, &snap(&[], true)), vec!["a".to_string()]);
 +        assert!(kettu_snapshot_step(&mut w, &snap(&["c"], true)).is_empty()); // a new turn is not an ending
 +        assert!(kettu_snapshot_step(&mut w, &snap(&[], false)).is_empty()); // Kettu quit: no fake completion
 +        assert!(kettu_snapshot_step(&mut w, &snap(&["c"], true)).is_empty()); // and the next launch is re-primed

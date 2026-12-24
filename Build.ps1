@@ -8,13 +8,11 @@ $work=Join-Path $env:TEMP ("YD-"+[guid]::NewGuid().ToString('N'))
 New-Item $work -ItemType Directory|Out-Null
 $bin=Join-Path $work 'bin'
 New-Item $bin -ItemType Directory|Out-Null
+# chill fork: always build against the WinRust/Stage commits the patch series was made for.
+# The upstream compatibility workflow still passes -Latest when a newer upstream tag appears;
+# ignoring that switch here keeps the v0.2.6 patches reproducible.
 $rust='70c5360e770ff2616b840f557eab0f437c14b1c4'
 $stage='e24e80ca597dbb317bcf3b5387da81a68fe802ab'
-if($Latest){
- $rust=(Invoke-RestMethod https://api.github.com/repos/Lemxy/WinRust/releases/latest).tag_name
- $stage=(Invoke-RestMethod https://api.github.com/repos/e1roy/stage-manager-for-windows/releases/latest).tag_name
- if($rust -notmatch '^v?\d+\.\d+\.\d+$' -or $stage -notmatch '^v?\d+\.\d+\.\d+$'){throw 'Review release names'}
-}
 function New-PatchedSource($source,$ref,$folder,$patches,$expected){
  Write-Host "Checking $ref in $folder"
  git init -q $folder
@@ -37,7 +35,7 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
  }finally{Pop-Location}
 }
 $series=Get-ChildItem "$repo/patches/winrust-main/*.patch" | Sort-Object Name
-New-PatchedSource $WinSource $rust "$work/rust" $series '3a17e186dc157a1d3ab4c9444b287f5e44a46748'
+New-PatchedSource $WinSource $rust "$work/rust" $series '0f022703ef4ce907a22c9481322da8091f786c11'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch") 'a8e4feeb605799e8ad13ad161eba66d21d89db98'
 if($CheckOnly){return}
 Push-Location "$work/rust"

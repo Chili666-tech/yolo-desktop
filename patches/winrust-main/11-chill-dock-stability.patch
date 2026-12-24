@@ -1,0 +1,152 @@
+diff --git a/plugins/topbar/src/apps.rs b/plugins/topbar/src/apps.rs
+index e8dc7f1..9483e06 100644
+--- a/plugins/topbar/src/apps.rs
++++ b/plugins/topbar/src/apps.rs
+@@ -136,9 +136,28 @@ pub(super) unsafe fn lnk_target(lnk: &[u16]) -> String {
+     lnk_path(lnk).to_lowercase()
+ }
+ 
++/// A shortcut that carries its own `.ico` (a helper script pinned with a picture): use that picture, not the
++/// icon of the host exe it runs through. Other icon locations (an exe or a resource index) keep the old path.
++pub(super) unsafe fn lnk_icon_file(lnk: &[u16]) -> Option<String> {
++    let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
++    sl.cast::<IPersistFile>().ok()?.Load(PCWSTR(lnk.as_ptr()), STGM(0)).ok()?;
++    let mut b = [0u16; 520];
++    let mut idx = 0;
++    sl.GetIconLocation(&mut b, &mut idx).ok()?;
++    let n = b.iter().position(|&c| c == 0)?;
++    let icon = expand_env(&String::from_utf16_lossy(&b[..n]));
++    (icon.to_lowercase().ends_with(".ico") && std::path::Path::new(&icon).is_file()).then_some(icon)
++}
++
+ /// Like `lnk_icon`, but takes an explicit pixel size (safe from background threads) and only resolves `lnk_target`
+ /// via COM if `item_icon` returns null.
+ pub(super) unsafe fn lnk_icon_at(lnk: &[u16], px: i32) -> HICON {
++    if let Some(ico) = lnk_icon_file(lnk) {
++        let ic = item_icon(&ico, px);
++        if !ic.is_null() {
++            return ic;
++        }
++    }
+     let ic = item_icon(&resolve_cmd(&wstr_of(lnk)), px);
+     if !ic.is_null() {
+         return ic;
+@@ -158,6 +177,12 @@ pub(super) unsafe fn lnk_icon_at(lnk: &[u16], px: i32) -> HICON {
+ 
+ /// The target's own icon: SHGetFileInfo on the .lnk adds the shortcut arrow, so that is only the fallback.
+ pub(super) unsafe fn lnk_icon(lnk: &[u16], target: &str) -> HICON {
++    if let Some(ico) = lnk_icon_file(lnk) {
++        let ic = item_icon(&ico, icon_px());
++        if !ic.is_null() {
++            return ic;
++        }
++    }
+     let ic = msix_exe_icon(target);
+     if !ic.is_null() {
+         return ic;
+diff --git a/plugins/topbar/src/mac.rs b/plugins/topbar/src/mac.rs
+index b0e9b9f..545aa04 100644
+--- a/plugins/topbar/src/mac.rs
++++ b/plugins/topbar/src/mac.rs
+@@ -475,6 +475,8 @@ pub(crate) unsafe fn tick(hwnd: HWND) {
+         BTNS.with_borrow(|b| b.iter().flat_map(|b| &b.wins).for_each(|&w| fit_app(w)));
+     }
+     seen_apps();
++    // An unanswered flash (its window closed or hidden) must not leave an icon hopping or a dot lit forever.
++    FLASH.with_borrow_mut(|f| f.retain(|&w| IsWindow(w) != 0 && IsWindowVisible(w) != 0));
+     corner_place(hwnd);
+     // the bell's number: Windows is asked every few seconds (in a thread), the answer is counted here
+     if i18n::style::glass_cfg().bell {
+@@ -500,27 +502,30 @@ pub(crate) unsafe fn bounce(key: isize, attention: bool) {
+     InvalidateRect(bar, null(), 0);
+ }
+ 
++/// A window flashed for attention: its app's icon hops once (three hops). Reached from HSHELL_FLASH.
++pub(crate) unsafe fn attention(w: HWND) {
++    BTNS.with_borrow(|btns| {
++        if let Some(b) = btns.iter().find(|b| b.wins.contains(&w)) {
++            let key = b.pin.map(|p| -(p as isize) - 1).or_else(|| b.wins.first().map(|&x| x as isize)).unwrap_or(0);
++            if key != 0 {
++                bounce(key, true);
++            }
++        }
++    });
++}
++
+ /// How high the icon of `key` is in its bounce now (0 = resting). `running`: its window is up, the launch bounce ends
+ /// with the hop it is in.
+-unsafe fn hop(key: isize, running: bool, attention: bool) -> f32 {
++unsafe fn hop(key: isize, running: bool) -> f32 {
+     const PERIOD: f32 = 420.0;
+     let now = now_ms();
+-    if attention {
+-        BOUNCE.with_borrow_mut(|m| {
+-            m.entry(key).or_insert((now, true));
+-        });
+-    }
+     let Some((t0, att)) = BOUNCE.with_borrow(|m| m.get(&key).copied()) else { return 0.0 };
+     let t = now.saturating_sub(t0) as f32;
+     let n = (t / PERIOD).floor();
+-    // a launch hops until the window shows (12 s at most); attention hops three times and rests, again while it flashes
+-    let over = if att { !attention && n >= 1.0 || n >= 3.0 } else { running && n >= 1.0 || t > 12_000.0 };
++    // a launch hops until the window shows (12 s at most); attention hops three times, once per flash
++    let over = if att { n >= 3.0 } else { running && n >= 1.0 || t > 12_000.0 };
+     if over {
+         BOUNCE.with_borrow_mut(|m| m.remove(&key));
+-        if att && attention {
+-            // still flashing: a pause, then three more hops
+-            BOUNCE.with_borrow_mut(|m| m.insert(key, (now + 1600, true)));
+-        }
+         return 0.0;
+     }
+     if t < 0.0 || now < t0 {
+@@ -945,7 +950,7 @@ pub(crate) unsafe fn paint(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
+             let att = !act && FLASH.with_borrow(|f| b.wins.iter().any(|w| f.contains(w)));
+             wash(dc, tile(x, l.bw), if act { 0.13 } else { 0.0 } + lit(k, hot == k), sc(9));
+             let s = (app_rest * (0.7 + 0.3 * appear(key))).round();
+-            let lift = hop(key, !b.wins.is_empty(), att) * sc(4) as f32;
++            let lift = hop(key, !b.wins.is_empty()) * sc(4) as f32;
+             let ic = match b.pin {
+                 Some(_) if !b.icon.is_null() => b.icon,
+                 Some(p) => PINS.with_borrow(|pins| pins.get(p).map_or(null_mut(), |p| p.icon)),
+diff --git a/plugins/topbar/src/main.rs b/plugins/topbar/src/main.rs
+index 71a3147..10c7ee6 100644
+--- a/plugins/topbar/src/main.rs
++++ b/plugins/topbar/src/main.rs
+@@ -675,10 +675,15 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
+                         if !p.file_manager {
+                             p.target = fix_msix_pin(&p.lnk, &p.target).unwrap_or(std::mem::take(&mut p.target));
+                         }
+-                        (p.file_manager, p.lnk.clone())
++                        let host = matches!(
++                            p.target.rsplit('\\').next().unwrap_or("").to_lowercase().as_str(),
++                            "wscript.exe" | "cscript.exe" | "cmd.exe" | "powershell.exe" | "pwsh.exe" | "mshta.exe"
++                        );
++                        (p.file_manager, p.lnk.clone(), host)
+                     }));
+-                    if let Some((manager, lnk)) = launch {
+-                        if mac_dock() {
++                    if let Some((manager, lnk, host)) = launch {
++                        // A script helper has no window to wait for: hopping for twelve seconds would look like a fault.
++                        if mac_dock() && !host {
+                             // the Mac's launch bounce, until the app's window shows up
+                             if let Some(p) = pin {
+                                 mac::bounce(-(p as isize) - 1, false);
+@@ -831,10 +836,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
+         if wp == HSHELL_APPCOMMAND as usize && !EXPLORER_UP.load(Relaxed) {
+             return handle_appcommand(hwnd, appcommand_of(lp)) as isize;
+         }
+-        let w = lp as HWND;
+-        match wp {
+-            0x8006 => {
+-                FLASH.with_borrow_mut(|f| if !f.contains(&w) { f.push(w) }); // HSHELL_FLASH
++            let w = lp as HWND;
++            match wp {
++                0x8006 => {
++                let fresh = FLASH.with_borrow_mut(|f| if f.contains(&w) { false } else { f.push(w); true }); // HSHELL_FLASH
++                if fresh && mac_dock() {
++                    mac::attention(w); // one hop per flash: a stale flash no longer shakes the dock forever
++                }
+                 if island::personal::prefs().enabled && island::personal::prefs().notify {
+                     island::personal::notify::on_flash(w);
+                 }

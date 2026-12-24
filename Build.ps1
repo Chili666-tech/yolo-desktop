@@ -37,7 +37,7 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
  }finally{Pop-Location}
 }
 $series=Get-ChildItem "$repo/patches/winrust-main/*.patch" | Sort-Object Name
-New-PatchedSource $WinSource $rust "$work/rust" $series '6b2e378d9970feef0d91dbb31110eccef3585ec2'
+New-PatchedSource $WinSource $rust "$work/rust" $series '3a17e186dc157a1d3ab4c9444b287f5e44a46748'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch") 'a8e4feeb605799e8ad13ad161eba66d21d89db98'
 if($CheckOnly){return}
 Push-Location "$work/rust"
@@ -56,4 +56,3 @@ try{
  Copy-Item build/windows-amd64/StageManagerForWindows.exe $bin
 }finally{Pop-Location}
 & "$repo/Package.ps1" -Bin $bin -Maker $Maker
-

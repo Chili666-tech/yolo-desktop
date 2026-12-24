@@ -1,0 +1,1445 @@
+diff --git a/plugins/topbar/src/buttons.rs b/plugins/topbar/src/buttons.rs
+index 2d9bcef..a5e9fc6 100644
+--- a/plugins/topbar/src/buttons.rs
++++ b/plugins/topbar/src/buttons.rs
+@@ -277,6 +277,9 @@ pub(super) fn refresh_status() {
+         if !up && n % 4 == 1 && opt(Opt::NoToasts) == 0 {
+             notif::poll(); // Explorer shows the pop-ups itself when it is there (#223)
+         }
++        if n % 2 == 1 && island::personal::prefs().enabled && island::personal::prefs().notify {
++            island::personal::notify::poll();
++        }
+         // icons may still be missing (apps started before us, or explorer restarted): ask them to register again. Every
+         // 4 s for the first minute, then once a minute: a PC with no tray apps at all should not wake every window in the
+         // session forever
+@@ -633,7 +636,7 @@ pub(super) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
+             return if d < st.lang { LANG } else if d < st.cuts.0 { WIFI_I } else if d < st.cuts.1 || BAT.get().0 < 0 { VOL_I } else { BAT_I };
+         }
+         let (lw, ww) = (sc(lang_slot()), sc(wifi_slot()));
+-        return if d < lw { LANG } else if d < lw + ww { WIFI_I } else if d < lw + ww + sc(volume_slot()) { VOL_I } else if BAT.get().0 >= 0 { BAT_I } else { NONE };
++        return if lw > 0 && d < lw { LANG } else if ww > 0 && d < lw + ww { WIFI_I } else if d < lw + ww + sc(volume_slot()) { VOL_I } else if BAT.get().0 >= 0 { BAT_I } else { NONE };
+     }
+     if x >= l.sys.0 - ime_width() { return DOUBAO_IME; }
+     if x >= l.wid.0 {
+diff --git a/plugins/topbar/src/custom_island.rs b/plugins/topbar/src/custom_island.rs
+index 6613035..1e9f6ba 100644
+--- a/plugins/topbar/src/custom_island.rs
++++ b/plugins/topbar/src/custom_island.rs
+@@ -26,6 +26,7 @@ const WM_MEDIA: u32 = WM_APP + 41; // a media event came in: show it now
+ const SLIM: (f32, f32) = (96.0, 6.0);
+ const COMPACT: (f32, f32) = (150.0, 32.0);
+ const COMPACT_MEDIA: (f32, f32) = (230.0, 32.0);
++const ALERT_SIZE: (f32, f32) = (364.0, 74.0);
+ const EXPANDED: (f32, f32) = (380.0, 124.0); // with a player: track row + controls row
+ const EXPANDED_IDLE: (f32, f32) = (300.0, 84.0); // nothing playing: the time and date
+ const TOP_GAP: f32 = 8.0; // above a floating island
+@@ -35,6 +36,7 @@ const NOTCH_EXTRA: f32 = 4.0; // a notch is a little taller: its top half sits u
+ pub(crate) enum Size {
+     Slim,
+     Compact,
++    Alert,
+     Expanded,
+ }
+ 
+@@ -50,6 +52,8 @@ struct State {
+     pinned: bool,      // a click keeps it open
+     folded: bool,      // a right click folded it to the line until the next click / hover
+     peek_until: u64,   // a new track opens it until this tick
++    pause_until: u64,  // keeps QQ Music visible briefly after pausing
++    was_playing: bool, // previous playing state, to start pause grace once
+     hot: i32,          // the media button under the pointer: 0 previous, 1 play / pause, 2 next, -1 none
+     track: String,     // the last title seen, to notice a new one
+     phase: f32,        // the equalizer's animation clock
+@@ -62,11 +66,11 @@ thread_local! {
+     static MOVE_PENDING: Cell<bool> = const { Cell::new(false) };
+     static ST: RefCell<State> = const { RefCell::new(State {
+         hwnd: null_mut(), w: 0.0, h: 0.0, vw: 0.0, vh: 0.0, alpha: 0.0, hover: false, pinned: false, folded: false,
+-        peek_until: 0, hot: -1, track: String::new(), phase: 0.0, shown: false, last_frame: 0, last_poll: 0,
++        peek_until: 0, pause_until: 0, was_playing: false, hot: -1, track: String::new(), phase: 0.0, shown: false, last_frame: 0, last_poll: 0,
+     }) };
+ }
+ 
+-static HWND_ISL: AtomicIsize = AtomicIsize::new(0); // for the media events' threads
++pub(crate) static HWND_ISL: AtomicIsize = AtomicIsize::new(0); // for the media & notification threads
+ 
+ fn on() -> bool {
+     crate::opt(Opt::Island) != 0
+@@ -78,7 +82,11 @@ fn slim_allowed() -> bool {
+     crate::opt(Opt::IslandSlim) != 0
+ }
+ fn media() -> Option<crate::quick::Media> {
+-    crate::quick::MEDIA.lock().ok().and_then(|m| m.clone()).filter(|m| !personal::prefs().enabled || !m.track.stale)
++    let prefs = personal::prefs();
++    crate::quick::MEDIA.lock().ok().and_then(|m| m.clone()).filter(|m| {
++        if !prefs.enabled { return true; }
++        !m.track.stale && personal::notify::is_music_allowed(m.track.source, prefs.music_any)
++    })
+ }
+ fn now() -> u64 {
+     use std::{sync::OnceLock, time::Instant};
+@@ -147,6 +155,7 @@ pub(crate) fn target(hover: bool, pinned: bool, folded: bool, peek: bool, slim_o
+ fn dims(s: Size, playing: bool, has_media: bool) -> (f32, f32) {
+     let (w, h) = match s {
+         Size::Slim => SLIM,
++        Size::Alert => ALERT_SIZE,
+         Size::Compact if playing => COMPACT_MEDIA,
+         Size::Compact => COMPACT,
+         Size::Expanded if has_media => EXPANDED,
+@@ -154,6 +163,7 @@ fn dims(s: Size, playing: bool, has_media: bool) -> (f32, f32) {
+     };
+     let (w,h) = if personal::prefs().enabled {
+         match s {
++            Size::Alert => ALERT_SIZE,
+             Size::Expanded if has_media => (368.,152.),
+             Size::Compact if has_media => (252.,36.),
+             Size::Compact => (112.,34.),
+@@ -317,24 +327,55 @@ fn media_worker(rx: std::sync::mpsc::Receiver<()>) {
+ unsafe fn step() -> bool {
+     let prefs = personal::prefs();
+     let (fs, focus) = if prefs.enabled { personal::context() } else { (fullscreen_app(), false) };
+-    let want_on = on() && !fs;
+     let m = media();
+     let playing = m.as_ref().is_some_and(|m| m.playing);
+     let t = now();
+-    let (hwnd, moving) = ST.with_borrow_mut(|s| {
+-        // a new track peeks for 3 s
++    let quiet = prefs.enabled;
++    let lock_hover = quiet && prefs.no_hover_expand;
++    let hover_now = ST.with_borrow(|s| s.hover && s.alpha > 0.5);
++    let alert = if quiet && prefs.notify { personal::notify::current(t, hover_now) } else { None };
++    let (hwnd, moving, want_on) = ST.with_borrow_mut(|s| {
++        if s.was_playing && !playing && m.is_some() {
++            s.pause_until = t + 8000;
++        } else if playing {
++            s.pause_until = 0;
++        }
++        s.was_playing = playing;
++        let hide_idle = quiet && prefs.hide_idle;
++        if hide_idle {
++            // Fold is a stock-island gesture; the quiet profile hides itself when there is nothing to say.
++            s.folded = false;
++        }
++        let music_active = m.is_some() && (playing || s.pinned || t < s.pause_until);
++        let music_visible = music_active && !s.folded;
++        let want_on = on() && !fs && if hide_idle { alert.is_some() || music_visible } else { true };
++        if !want_on && s.alpha <= 0.01 {
++            s.pinned = false;
++            s.hover = false;
++        }
++        // a new track peeks for 3 s (only when hover/peek is enabled)
+         let title = m.as_ref().map(|m| m.title.clone()).unwrap_or_default();
+-        if !prefs.enabled && !title.is_empty() && title != s.track && !s.track.is_empty() {
++        if !quiet && !title.is_empty() && title != s.track && !s.track.is_empty() {
+             s.peek_until = t + 3000;
+         }
+         s.track = title;
+-        let keep_open = playing && !s.folded && crate::opt(Opt::IslandKeepOpen) != 0;
+-        let size = target(s.hover, s.pinned || keep_open, s.folded, t < s.peek_until, slim_allowed(), playing);
+-        let size = if prefs.enabled {personal::size(size, focus, s.hover, prefs.hover_only)} else { size };
+-        let (tw, th) = dims(size, playing, m.is_some());
++        let keep_open = playing && !s.folded && !lock_hover && crate::opt(Opt::IslandKeepOpen) != 0;
++        let size = if alert.is_some() {
++            Size::Alert
++        } else {
++            let eff_hover = s.hover && !lock_hover;
++            let size_playing = playing || (quiet && m.is_some() && t < s.pause_until);
++            let base = target(eff_hover, s.pinned || keep_open, s.folded, t < s.peek_until, slim_allowed(), size_playing);
++            if quiet { personal::size(base, focus, eff_hover, prefs.hover_only) } else { base }
++        };
++        let (tw, th) = dims(size, playing || m.is_some(), m.is_some());
+         // real elapsed time: a late WM_TIMER must not slow the animation down (clamped after a rest)
+         let dt = (t.saturating_sub(s.last_frame) as f32 / 1000.0).clamp(0.004, 0.05);
+         s.last_frame = t;
++        if s.alpha == 0.0 && want_on {
++            // Start cleanly from the target pill width so alerts snap in smoothly without flying from a stale size.
++            (s.w, s.h, s.vw, s.vh) = (tw * 0.85, th * 0.72, 0.0, 0.0);
++        }
+         (s.w, s.vw) = spring(s.w, s.vw, tw, dt);
+         (s.h, s.vh) = spring(s.h, s.vh, th, dt);
+         let ta = if want_on { 1.0 } else { 0.0 };
+@@ -342,7 +383,7 @@ unsafe fn step() -> bool {
+         if (s.alpha - ta).abs() < 0.01 {
+             s.alpha = ta;
+         }
+-        if playing {
++        if playing && alert.is_none() {
+             s.phase = (s.phase + dt) % 3600.;
+         }
+         let settled = (s.w - tw).abs() < 0.3 && (s.h - th).abs() < 0.3 && s.vw.abs() < 1.0 && s.vh.abs() < 1.0 && s.alpha == ta;
+@@ -350,8 +391,8 @@ unsafe fn step() -> bool {
+             (s.w, s.h, s.vw, s.vh) = (tw, th, 0.0, 0.0);
+         }
+         // the equalizer moves while music plays in the compact size; an expanded island shows the play state instead
+-        let animating = !settled || (playing && (prefs.enabled || size == Size::Compact) && s.alpha > 0.0);
+-        (s.hwnd, animating)
++        let animating = !settled || (alert.is_none() && playing && (prefs.enabled || size == Size::Compact) && s.alpha > 0.0);
++        (s.hwnd, animating, want_on)
+     });
+     let alpha = ST.with_borrow(|s| s.alpha);
+     if alpha <= 0.0 {
+@@ -359,14 +400,14 @@ unsafe fn step() -> bool {
+             ShowWindow(hwnd, SW_HIDE);
+             ST.with_borrow_mut(|s| s.shown = false);
+         }
+-        return moving;
++        return moving && want_on;
+     }
+-    render(hwnd, m.as_ref());
++    render(hwnd, m.as_ref(), alert.as_ref());
+     moving
+ }
+ 
+ /// Draws the island into a 32-bit top-down DIB and hands it to the layered window.
+-unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>) {
++unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>, alert: Option<&personal::notify::Alert>) {
+     let (lw, lh, alpha, phase, hot, expanded_ish) = ST.with_borrow(|s| (s.w, s.h, s.alpha, s.phase, s.hot, s.h > (COMPACT.1 + EXPANDED_IDLE.1) / 2.0));
+     let (w, h) = (sc(lw.round() as i32).max(2), sc(lh.round() as i32).max(2));
+     let sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+@@ -409,9 +450,12 @@ unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>) {
+     let (white, dim, accent) = (p.text, p.dim, p.accent);
+     let top_pad = if notch() { sc(NOTCH_EXTRA as i32) } else { 0 };
+     let (time, _) = clock_texts();
+-    if custom && h>sc(14) && let Some(media)=m {
++    let no_status = personal::prefs().enabled && personal::prefs().no_status;
++    if let Some(a) = alert {
++        personal::paint_alert(dc, w, h, a, &fonts, px, &surface);
++    } else if custom && h>sc(14) && let Some(media)=m {
+         personal::paint(dc,w,h,media,&fonts,phase,hot,px,&surface);
+-    } else if h > sc(14) {
++    } else if h > sc(14) && !no_status {
+         if expanded_ish {
+             let y = |v: i32| top_pad + sc(v);
+             let (pct, ac) = BAT.get();
+@@ -642,8 +686,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
+             let changed = ST.with_borrow_mut(|s| {
+                 let hover = over.is_some() && s.alpha > 0.5;
+                 let c = s.hover != hover || s.hot != hot;
+-                if hover && !s.hover {
+-                    s.folded = false; // hovering a folded line opens it again
++                if hover && !s.hover && !(personal::prefs().enabled && personal::prefs().no_hover_expand) {
++                    s.folded = false; // hovering a folded line opens it again only when hover expand is enabled
+                 }
+                 (s.hover, s.hot) = (hover, hot);
+                 c
+@@ -658,10 +702,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
+                 FRAME_MS
+             } else if moving {
+                 if personal::prefs().enabled { 83 } else { 50 }
+-            } else if hover {
+-                FRAME_MS * 4 // watching the pointer over the buttons
++            } else if hover && alpha > 0.0 {
++                FRAME_MS * 4 // watching the pointer over the buttons or alert
+             } else {
+-                retop(h);
++                if alpha > 0.0 { retop(h); }
+                 IDLE_MS
+             };
+             // the media is read on time whatever moves: the equalizer's 50 ms ticks used to skip the poll for good
+@@ -677,8 +721,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
+             }
+             0
+         }
+-        WM_MEDIA => {
+-            next_frame(h); // the new track (and its 3 s peek) at once
++        WM_MEDIA | personal::notify::WM_NOTIFY_ISLAND => {
++            ST.with_borrow_mut(|s| s.last_frame = now().saturating_sub(16));
++            next_frame(h); // show new QQ Music state or WeChat/QQ/Kettu notification immediately
+             0
+         }
+         WM_MOUSEMOVE => {
+@@ -690,6 +735,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
+             0
+         }
+         WM_LBUTTONDOWN => {
++            let t = now();
++            if personal::prefs().enabled && personal::prefs().notify {
++                if let Some(alert) = personal::notify::current(t, false) {
++                    personal::notify::focus_alert(&alert);
++                    personal::notify::dismiss();
++                    next_frame(h);
++                    return 0;
++                }
++            }
+             let (x, y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16 & 0xFFFF) as i16 as i32);
+             let (w, hh) = ST.with_borrow(|s| (sc(s.w as i32), sc(s.h as i32)));
+             let button = (controls_visible(hh) && media().is_some_and(|m|m.session.is_some())).then(|| media_buttons(w, hh).iter().position(|r| hit(r, x, y))).flatten();
+@@ -704,6 +758,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
+             0
+         }
+         WM_RBUTTONUP => {
++            if personal::prefs().enabled && personal::prefs().notify && personal::notify::has_alert(now()) {
++                personal::notify::dismiss();
++                next_frame(h);
++                return 0;
++            }
+             let menu = CreatePopupMenu();
+             if menu.is_null() { return 0; }
+             let settings = t!("Настройки острова", "Island settings", ja: "アイランドの設定", pt: "Configurações da ilha", zh: "灵动岛设置");
+@@ -734,6 +793,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
+     }
+ }
+ 
++/// Forwards external notification text (e.g. from `notif::poll`) into the custom quiet island.
++pub(crate) fn note(app: &str, text: &str) {
++    personal::notify::on_external(app, text);
++}
++
+ /// Wakes the island for a change it should show at once (fullscreen came or went); does nothing while it is off.
+ pub(crate) unsafe fn wake() {
+     let h = ST.with_borrow(|s| s.hwnd);
+diff --git a/plugins/topbar/src/geometry.rs b/plugins/topbar/src/geometry.rs
+index bc5d54c..39d2314 100644
+--- a/plugins/topbar/src/geometry.rs
++++ b/plugins/topbar/src/geometry.rs
+@@ -154,6 +154,7 @@ pub(super) fn bar_h() -> i32 {
+ }
+ 
+ pub(super) fn lang_slot() -> i32 {
++    if dock() && !mac_dock() { return 0; }
+     // A single CJK layout indicator needs less room than a three-letter tag.
+     if !vert() && LANG_LABEL.with_borrow(|s| s.chars().count() == 1) { 28 } else { SYS_LANG }
+ }
+diff --git a/plugins/topbar/src/island.rs b/plugins/topbar/src/island.rs
+index ae3bf71..132b21c 100644
+--- a/plugins/topbar/src/island.rs
++++ b/plugins/topbar/src/island.rs
+@@ -428,6 +428,10 @@ pub(crate) fn remind(text: &str) {
+ 
+ /// A notification came in (the bar shows them itself when Explorer is not there to).
+ pub(crate) fn note(app: &str, text: &str) {
++    if personal::prefs().enabled {
++        crate::custom_island::note(app, text);
++        return;
++    }
+     let line = if text.is_empty() { app.to_string() } else { format!("{app}: {}", text.lines().next().unwrap_or("")) };
+     announce(G_BELL, &line, 4000);
+ }
+diff --git a/plugins/topbar/src/island/personal/mod.rs b/plugins/topbar/src/island/personal/mod.rs
+index bd5795a..bc3c14f 100644
+--- a/plugins/topbar/src/island/personal/mod.rs
++++ b/plugins/topbar/src/island/personal/mod.rs
+@@ -6,6 +6,7 @@ mod glass;
+ mod lyrics;
+ mod motion;
+ pub(crate) mod netease;
++pub(crate) mod notify;
+ mod player;
+ 
+ pub struct Prefs {
+@@ -14,6 +15,12 @@ pub struct Prefs {
+     pub lyrics: bool,
+     pub hover_only: bool,
+     pub glass: bool,
++    pub hide_idle: bool,
++    pub no_hover_expand: bool,
++    pub no_status: bool,
++    pub notify: bool,
++    pub music_any: bool,
++    pub notify_apps: Vec<String>,
+ }
+ pub fn prefs() -> &'static Prefs {
+     static CONFIG: OnceLock<Prefs> = OnceLock::new();
+@@ -23,9 +30,22 @@ pub fn prefs() -> &'static Prefs {
+             .unwrap_or_default()
+             .join("YoloDesktop").join(r"WinRust\Island\profile.ini");
+         let text = std::fs::read_to_string(file).unwrap_or_default();
+-        let on = |key: &str| {
++        let val = |key: &str| {
+             text.lines()
+-                .any(|s| s.trim().split_once('=') == Some((key, "1")))
++                .find_map(|s| {
++                    let (k, v) = s.trim().split_once('=')?;
++                    (k.trim() == key).then(|| v.trim())
++                })
++        };
++        let on = |key: &str| val(key) == Some("1");
++        let on_default = |key: &str, default: bool| match val(key) {
++            Some("1") => true,
++            Some("0") => false,
++            _ => default,
++        };
++        let notify_apps = match val("notify_apps") {
++            Some(raw) if !raw.is_empty() => raw.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
++            _ => ["wechat", "weixin", "微信", "qq", "kettu"].into_iter().map(String::from).collect(),
+         };
+         Prefs {
+             enabled: on("enabled"),
+@@ -33,6 +53,12 @@ pub fn prefs() -> &'static Prefs {
+             lyrics: on("lyrics"),
+             hover_only: on("hover_only"),
+             glass: on("glass"),
++            hide_idle: on_default("hide_idle", true),
++            no_hover_expand: on_default("no_hover_expand", true),
++            no_status: on_default("no_status", true),
++            notify: on_default("notify", true),
++            music_any: on("music_any"),
++            notify_apps,
+         }
+     })
+ }
+@@ -158,6 +184,9 @@ pub unsafe fn context() -> (bool, bool) {
+ }
+ 
+ pub fn size(normal: Size, focus: bool, hover: bool, always_hover: bool) -> Size {
++    if prefs().no_hover_expand {
++        return normal;
++    }
+     if focus || always_hover {
+         if hover { Size::Expanded } else { Size::Compact }
+     } else {
+@@ -165,7 +194,7 @@ pub fn size(normal: Size, focus: bool, hover: bool, always_hover: bool) -> Size
+     }
+ }
+ pub use glass::surface;
+-pub(super) use player::paint;
++pub(super) use player::{paint, paint_alert};
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -187,6 +216,13 @@ mod tests {
+     }
+     #[test]
+     fn fullscreen_is_hover_only_even_when_pinned_or_idle() {
++        if prefs().no_hover_expand {
++            for s in [Size::Expanded, Size::Slim, Size::Compact] {
++                assert_eq!(size(s, true, true, false), s);
++                assert_eq!(size(s, false, true, true), s);
++            }
++            return;
++        }
+         for s in [Size::Expanded, Size::Slim, Size::Compact] {
+             assert_eq!(size(s, true, false, false), Size::Compact);
+             assert_eq!(size(s, true, true, false), Size::Expanded);
+diff --git a/plugins/topbar/src/island/personal/notify.rs b/plugins/topbar/src/island/personal/notify.rs
+new file mode 100644
+index 0000000..7d8c0dc
+--- /dev/null
++++ b/plugins/topbar/src/island/personal/notify.rs
+@@ -0,0 +1,633 @@
++//! Live notifications for the quiet Dynamic Island:
++//!   1. Windows Toast notifications via `UserNotificationListener` (even when Explorer is running),
++//!      matching WeChat, QQ (excluding QQ Music), Kettu (`sh.kettu.app`), and optional `notify_apps`.
++//!   2. `HSHELL_FLASH` fallback for WeChat / QQ taskbar flashes when a client skips Windows Toasts.
++//!   3. Local JSONL inbox (`%LOCALAPPDATA%\YoloDesktop\WinRust\Island\inbox.jsonl`) for Kettu hooks / scripts.
++//!   4. Kettu's own island snapshot: a turn that disappears from `activeSessions` while Kettu is running
++//!      becomes a "任务完成" alert (works even while Kettu is focused and posts no Windows Toast).
++use super::*;
++use std::{
++    collections::{HashMap, VecDeque},
++    io::{Read, Seek, SeekFrom},
++    sync::{
++        Mutex,
++        atomic::{AtomicBool, Ordering::Relaxed},
++    },
++};
++
++pub const WM_NOTIFY_ISLAND: u32 = WM_APP + 43;
++pub const ALERT_MS: u64 = 7000;
++const MAX_QUEUE: usize = 5;
++const DEDUP_MS: u64 = 3000;
++const FLASH_COOLDOWN_MS: u64 = 5000;
++const KETTU_COOLDOWN_MS: u64 = 8000;
++const MAX_INBOX_LINE: usize = 4096;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub enum AppKind {
++    WeChat,
++    Qq,
++    Kettu,
++    Other,
++}
++
++impl AppKind {
++    pub fn display_name(self) -> &'static str {
++        match self {
++            Self::WeChat => "微信",
++            Self::Qq => "QQ",
++            Self::Kettu => "Kettu",
++            Self::Other => "通知",
++        }
++    }
++
++    pub fn accent(self) -> u32 {
++        match self {
++            Self::WeChat => rgb(7, 193, 96),
++            Self::Qq => rgb(18, 183, 245),
++            Self::Kettu => rgb(250, 86, 21),
++            Self::Other => rgb(96, 138, 255),
++        }
++    }
++
++    pub fn tag(self) -> &'static str {
++        match self {
++            Self::WeChat => "微",
++            Self::Qq => "Q",
++            Self::Kettu => "K",
++            Self::Other => "!",
++        }
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct Alert {
++    pub kind: AppKind,
++    pub app: String,
++    pub title: String,
++    pub text: String,
++    pub hwnd: isize,
++    pub until: u64,
++}
++
++struct Queue {
++    items: VecDeque<Alert>,
++    last_key: HashMap<String, u64>,
++    last_kind: HashMap<AppKind, u64>,
++    hover_since: Option<u64>,
++}
++
++static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
++static BUSY: AtomicBool = AtomicBool::new(false);
++static SEEN_TOASTS: Mutex<Option<Vec<u32>>> = Mutex::new(None);
++static INBOX_OFFSET: Mutex<Option<u64>> = Mutex::new(None);
++static LAST_FLASH: Mutex<Option<HashMap<AppKind, u64>>> = Mutex::new(None);
++static KETTU: Mutex<Option<KettuWatch>> = Mutex::new(None);
++
++#[derive(Clone, Default)]
++struct KettuActive {
++    project: String,
++}
++
++#[derive(Default)]
++struct KettuWatch {
++    primed: bool,
++    running: HashMap<String, KettuActive>,
++}
++
++fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
++    let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
++    let q = g.get_or_insert_with(|| Queue {
++        items: VecDeque::new(),
++        last_key: HashMap::new(),
++        last_kind: HashMap::new(),
++        hover_since: None,
++    });
++    f(q)
++}
++
++/// Only QQ Music plays on the quiet music island by default; `music_any=1` allows every SMTC player.
++pub fn is_music_allowed(source: Source, music_any: bool) -> bool {
++    music_any || source == Source::Qq
++}
++
++/// Match a Toast or inbox message against configured `notify_apps`.
++/// Always excludes QQ Music so song-change toasts never double-fire as chat alerts.
++pub fn classify(aumid: &str, app: &str, allow_list: &[String]) -> Option<AppKind> {
++    let low_id = aumid.to_ascii_lowercase();
++    let low_app = app.to_lowercase();
++    if low_id.contains("qqmusic") || low_app.contains("qqmusic") || low_app.contains("qq音乐") || low_app.contains("qq 音乐") {
++        return None;
++    }
++    let kind = if low_id.contains("weixin") || low_id.contains("wechat") || low_app.contains("wechat") || low_app.contains("weixin") || low_app.contains("微信") {
++        AppKind::WeChat
++    } else if low_id.contains("kettu") || low_app.contains("kettu") {
++        AppKind::Kettu
++    } else if low_id == "qq" || low_id.contains("tencent.qq") || low_id.contains("ntqq") || low_id.ends_with("\\qq.exe") || low_app == "qq" || low_app.contains("tencent qq") || low_app.contains("tim") {
++        AppKind::Qq
++    } else {
++        AppKind::Other
++    };
++    if allow_list.iter().any(|p| p == "*") {
++        return Some(kind);
++    }
++    let matched = allow_list.iter().any(|pat| {
++        if pat.is_empty() { return false; }
++        let p = pat.to_lowercase();
++        match p.as_str() {
++            "wechat" | "weixin" | "微信" => kind == AppKind::WeChat,
++            "qq" => kind == AppKind::Qq,
++            "kettu" => kind == AppKind::Kettu,
++            _ => low_id.contains(&p) || low_app.contains(&p),
++        }
++    });
++    matched.then_some(kind)
++}
++
++fn wake_island() {
++    let h = crate::custom_island::HWND_ISL.load(Relaxed) as HWND;
++    if !h.is_null() {
++        unsafe { PostMessageW(h, WM_NOTIFY_ISLAND, 0, 0) };
++    }
++}
++
++pub fn push(kind: AppKind, app: String, title: String, text: String, hwnd: isize, ts: u64) {
++    let clean = |s: &str, max: usize| -> String {
++        s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
++    };
++    let app = clean(if app.trim().is_empty() { kind.display_name() } else { &app }, 32);
++    let title = clean(&title, 64);
++    let text = clean(&text, 160);
++    let dedup = format!("{kind:?}|{app}|{title}|{text}");
++    let accepted = with_queue(|q| {
++        // Kettu can arrive twice for one finished turn (snapshot + Windows Toast): keep the first, richer alert.
++        if kind == AppKind::Kettu && q.last_kind.get(&kind).is_some_and(|&prev| ts.saturating_sub(prev) < KETTU_COOLDOWN_MS) {
++            return false;
++        }
++        if let Some(&prev) = q.last_key.get(&dedup) {
++            if ts.saturating_sub(prev) < DEDUP_MS {
++                return false;
++            }
++        }
++        q.last_key.retain(|_, &mut t| ts.saturating_sub(t) < DEDUP_MS * 10);
++        q.last_key.insert(dedup, ts);
++        q.last_kind.insert(kind, ts);
++        if q.items.len() >= MAX_QUEUE {
++            q.items.pop_front();
++        }
++        let until = ts.saturating_add(ALERT_MS);
++        q.items.push_back(Alert { kind, app, title, text, hwnd, until });
++        true
++    });
++    if accepted {
++        wake_island();
++    }
++}
++
++/// Active alert if any. Hovering pauses auto-dismiss so the user can finish reading.
++pub fn current(ts: u64, hovered: bool) -> Option<Alert> {
++    with_queue(|q| {
++        if hovered {
++            if q.hover_since.is_none() {
++                q.hover_since = Some(ts);
++            }
++        } else if let Some(since) = q.hover_since.take() {
++            let paused = ts.saturating_sub(since);
++            if let Some(front) = q.items.front_mut() {
++                front.until = front.until.saturating_add(paused);
++            }
++        }
++        if !hovered {
++            while let Some(front) = q.items.front() {
++                if ts >= front.until {
++                    q.items.pop_front();
++                } else {
++                    break;
++                }
++            }
++            if let Some(front) = q.items.front_mut() {
++                // Ensure queued alerts receive their full display window once promoted.
++                if front.until > ts.saturating_add(ALERT_MS) {
++                    front.until = ts.saturating_add(ALERT_MS);
++                }
++            }
++        }
++        q.items.front().cloned()
++    })
++}
++
++pub fn has_alert(ts: u64) -> bool {
++    with_queue(|q| q.items.iter().any(|a| ts < a.until))
++}
++
++pub fn dismiss() {
++    let ts = now();
++    with_queue(|q| {
++        q.items.pop_front();
++        q.hover_since = None;
++        if let Some(front) = q.items.front_mut() {
++            front.until = ts.saturating_add(ALERT_MS);
++        }
++    });
++}
++
++/// Called from `main.rs` when `island::note(app, text)` is invoked.
++pub fn on_external(app: &str, text: &str) {
++    if !prefs().notify { return; }
++    let kind = classify("", app, &prefs().notify_apps).unwrap_or(AppKind::Other);
++    push(kind, app.to_string(), app.to_string(), text.to_string(), 0, now());
++}
++
++/// Called from `main.rs` on `HSHELL_FLASH` (0x8006) for WeChat / QQ taskbar flashes.
++pub unsafe fn on_flash(hwnd: HWND) {
++    if hwnd.is_null() || hwnd == GetForegroundWindow() {
++        return;
++    }
++    let exe = exe_of(hwnd);
++    let file = exe.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
++    let kind = match file.as_str() {
++        "weixin.exe" | "wechat.exe" => AppKind::WeChat,
++        "qq.exe" => AppKind::Qq,
++        _ => return,
++    };
++    if classify(&file, kind.display_name(), &prefs().notify_apps).is_none() {
++        return;
++    }
++    let ts = now();
++    let allowed = {
++        let mut g = LAST_FLASH.lock().unwrap_or_else(|e| e.into_inner());
++        let map = g.get_or_insert_with(HashMap::new);
++        let prev = map.get(&kind).copied().unwrap_or(0);
++        if ts.saturating_sub(prev) < FLASH_COOLDOWN_MS {
++            false
++        } else {
++            map.insert(kind, ts);
++            true
++        }
++    };
++    if !allowed { return; }
++    let win = win_title(hwnd);
++    let body = if win.is_empty() { "收到新消息".to_string() } else { win };
++    push(kind, kind.display_name().to_string(), kind.display_name().to_string(), body, hwnd as isize, ts);
++}
++
++/// Focuses the window associated with an alert (or finds a running WeChat/QQ/Kettu window).
++pub unsafe fn focus_alert(alert: &Alert) {
++    let mut target = alert.hwnd as HWND;
++    if target.is_null() || IsWindow(target) == 0 {
++        let names: &[&str] = match alert.kind {
++            AppKind::WeChat => &["weixin.exe", "wechat.exe"],
++            AppKind::Qq => &["qq.exe"],
++            AppKind::Kettu => &["kettu.exe"],
++            AppKind::Other => &[],
++        };
++        if !names.is_empty() {
++            struct FindCtx<'a> { names: &'a [&'a str], found: HWND }
++            unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> i32 {
++                unsafe {
++                    let ctx = &mut *(lp as *mut FindCtx<'_>);
++                    if IsWindowVisible(h) == 0 {
++                        return 1;
++                    }
++                    let exe = exe_of(h);
++                    let f = exe.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
++                    if ctx.names.contains(&f.as_str()) {
++                        ctx.found = h;
++                        return 0;
++                    }
++                    1
++                }
++            }
++            let mut ctx = FindCtx { names, found: null_mut() };
++            EnumWindows(Some(cb), &mut ctx as *mut _ as LPARAM);
++            target = ctx.found;
++        }
++    }
++    if !target.is_null() && IsWindow(target) != 0 {
++        if IsIconic(target) != 0 {
++            ShowWindow(target, SW_RESTORE);
++        }
++        SetForegroundWindow(target);
++    }
++}
++
++pub fn inbox_path() -> PathBuf {
++    std::env::var_os("LOCALAPPDATA")
++        .map(PathBuf::from)
++        .unwrap_or_default()
++        .join("YoloDesktop")
++        .join(r"WinRust\Island\inbox.jsonl")
++}
++
++/// Parse one JSONL inbox line: `{"app":"Kettu","title":"...","text":"...","kind":"kettu"}`.
++pub fn parse_inbox_line(line: &str) -> Option<(AppKind, String, String, String)> {
++    let trimmed = line.trim();
++    if trimmed.is_empty() || trimmed.len() > MAX_INBOX_LINE {
++        return None;
++    }
++    let v: serde_json::Value = serde_json::from_str(trimmed).ok()?;
++    let app = v.get("app").and_then(|x| x.as_str()).unwrap_or("Kettu");
++    let title = v.get("title").and_then(|x| x.as_str()).unwrap_or(app);
++    let text = v.get("text").or_else(|| v.get("body")).and_then(|x| x.as_str()).unwrap_or("");
++    let kind_hint = v.get("kind").and_then(|x| x.as_str()).unwrap_or(app);
++    let kind = classify(kind_hint, app, &["*".to_string()]).unwrap_or(AppKind::Kettu);
++    if title.is_empty() && text.is_empty() {
++        return None;
++    }
++    Some((kind, app.to_string(), title.to_string(), text.to_string()))
++}
++
++fn kettu_state_dir() -> PathBuf {
++    std::env::var_os("APPDATA")
++        .map(PathBuf::from)
++        .unwrap_or_default()
++        .join("Kettu")
++        .join("state")
++}
++
++/// Whether the Kettu desktop app is running right now. When it is not, a stale snapshot must not
++/// look like a finished turn, and quitting Kettu must not announce fake completions.
++fn kettu_running() -> bool {
++    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
++    unsafe {
++        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
++        if snap.is_null() || snap == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
++            return false;
++        }
++        let mut pe: PROCESSENTRY32W = zeroed();
++        pe.dwSize = size_of::<PROCESSENTRY32W>() as u32;
++        let mut found = false;
++        let mut ok = Process32FirstW(snap, &mut pe) != 0;
++        while ok {
++            if wstr_of(&pe.szExeFile).eq_ignore_ascii_case("kettu.exe") {
++                found = true;
++                break;
++            }
++            ok = Process32NextW(snap, &mut pe) != 0;
++        }
++        CloseHandle(snap);
++        found
++    }
++}
++
++/// Diffs one island snapshot against the previous one. Returns the ids of turns that just ended.
++/// Pure, so the rule is tested without Kettu.
++fn kettu_snapshot_step(watch: &mut KettuWatch, snapshot: &serde_json::Value) -> Vec<String> {
++    let online = snapshot
++        .get("hosts")
++        .and_then(|h| h.as_array())
++        .is_some_and(|hosts| hosts.iter().any(|h| h.get("online").and_then(|v| v.as_bool()) == Some(true)));
++    if !online {
++        watch.primed = false;
++        watch.running.clear();
++        return Vec::new();
++    }
++    let mut now_running = HashMap::new();
++    if let Some(list) = snapshot.get("activeSessions").and_then(|v| v.as_array()) {
++        for s in list {
++            let Some(id) = s.get("sessionId").and_then(|v| v.as_str()) else { continue };
++            let project = s.get("project").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
++            now_running.insert(id.to_string(), KettuActive { project });
++        }
++    }
++    if !watch.primed {
++        watch.primed = true;
++        watch.running = now_running;
++        return Vec::new();
++    }
++    let mut ended: Vec<String> = watch.running.keys().filter(|id| !now_running.contains_key(*id)).cloned().collect();
++    ended.sort();
++    watch.running = now_running;
++    ended
++}
++
++fn kettu_session_title(id: &str) -> String {
++    let Ok(raw) = std::fs::read_to_string(kettu_state_dir().join("sessions.json")) else { return String::new() };
++    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return String::new() };
++    let Some(sessions) = v.get("sessions").and_then(|s| s.as_array()) else { return String::new() };
++    let Some(s) = sessions.iter().find(|s| s.get("id").and_then(|v| v.as_str()) == Some(id)) else { return String::new() };
++    let title = s.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
++    let custom = s.get("customTitle").and_then(|v| v.as_str()).unwrap_or("").trim();
++    if !custom.is_empty() { custom.to_string() } else { title.to_string() }
++}
++
++/// Watches Kettu's island snapshot for turns that ended; clicking the alert brings Kettu forward.
++fn poll_kettu() {
++    if !kettu_running() {
++        *KETTU.lock().unwrap_or_else(|e| e.into_inner()) = None;
++        return;
++    }
++    let path = kettu_state_dir().join("island-snapshot.json");
++    let Ok(raw) = std::fs::read_to_string(&path) else { return };
++    let Ok(snapshot) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
++    let (ended, projects) = {
++        let mut guard = KETTU.lock().unwrap_or_else(|e| e.into_inner());
++        let watch = guard.get_or_insert_with(KettuWatch::default);
++        let before = watch.running.clone();
++        let ended = kettu_snapshot_step(watch, &snapshot);
++        let projects: HashMap<String, String> = ended.iter().filter_map(|id| before.get(id).map(|a| (id.clone(), a.project.clone()))).collect();
++        (ended, projects)
++    };
++    let ts = now();
++    for id in ended {
++        let title = kettu_session_title(&id);
++        let project = projects.get(&id).cloned().unwrap_or_default();
++        let text = if !title.is_empty() {
++            format!("「{}」已完成", title)
++        } else if !project.is_empty() {
++            format!("{} 中的会话已完成", project)
++        } else {
++            "会话已完成".to_string()
++        };
++        push(AppKind::Kettu, "Kettu".to_string(), "任务完成".to_string(), text, 0, ts);
++    }
++}
++
++fn poll_inbox() {
++    let path = inbox_path();
++    let Ok(meta) = std::fs::metadata(&path) else {
++        *INBOX_OFFSET.lock().unwrap_or_else(|e| e.into_inner()) = Some(0);
++        return;
++    };
++    let len = meta.len();
++    let mut off_guard = INBOX_OFFSET.lock().unwrap_or_else(|e| e.into_inner());
++    let Some(offset) = *off_guard else {
++        // First poll starts at EOF so old lines never replay on launch.
++        *off_guard = Some(len);
++        return;
++    };
++    let start = if len < offset { 0 } else { offset };
++    if len == start { return; }
++    let Ok(mut f) = std::fs::File::open(&path) else { return };
++    if f.seek(SeekFrom::Start(start)).is_err() { return; }
++    let mut buf = Vec::new();
++    let to_read = (len - start).min(64 * 1024);
++    if f.take(to_read).read_to_end(&mut buf).is_err() { return; }
++    // Only advance past complete lines so a concurrent writer's partial line is retried.
++    let mut consumed = 0usize;
++    let slice = &buf[..];
++    for chunk in slice.split_inclusive(|&b| b == b'\n') {
++        if !chunk.ends_with(b"\n") { break; }
++        consumed += chunk.len();
++        if let Ok(line) = std::str::from_utf8(chunk) {
++            if let Some((kind, app, title, text)) = parse_inbox_line(line) {
++                push(kind, app, title, text, 0, now());
++            }
++        }
++    }
++    *off_guard = Some(start + consumed as u64);
++}
++
++fn poll_toasts() {
++    use windows::UI::Notifications::{
++        KnownNotificationBindings,
++        Management::{UserNotificationListener, UserNotificationListenerAccessStatus},
++        NotificationKinds,
++    };
++    let Ok(l) = UserNotificationListener::Current() else { return };
++    if l.GetAccessStatus().ok() != Some(UserNotificationListenerAccessStatus::Allowed) {
++        return;
++    }
++    let Ok(op) = l.GetNotificationsAsync(NotificationKinds::Toast) else { return };
++    let Ok(all) = op.join() else { return };
++    let mut ids = Vec::new();
++    let mut items = Vec::new();
++    for n in all {
++        let Ok(id) = n.Id() else { continue };
++        ids.push(id);
++        let aumid = n.AppInfo().and_then(|a| a.AppUserModelId()).map(|s| s.to_string()).unwrap_or_default();
++        let app = n.AppInfo().and_then(|a| a.DisplayInfo()).and_then(|d| d.DisplayName()).map(|s| s.to_string()).unwrap_or_default();
++        let parts: Vec<String> = n
++            .Notification()
++            .and_then(|x| x.Visual())
++            .and_then(|v| KnownNotificationBindings::ToastGeneric().and_then(|b| v.GetBinding(&b)))
++            .and_then(|b| b.GetTextElements())
++            .map(|list| list.into_iter().filter_map(|t| t.Text().ok().map(|s| s.to_string())).collect())
++            .unwrap_or_default();
++        items.push((id, aumid, app, parts));
++    }
++    let new_ids: Vec<u32> = {
++        let mut guard = SEEN_TOASTS.lock().unwrap_or_else(|e| e.into_inner());
++        let prev = guard.replace(ids.clone());
++        match prev {
++            None => Vec::new(), // first look remembers existing history
++            Some(old) => ids.into_iter().filter(|id| !old.contains(id)).collect(),
++        }
++    };
++    if new_ids.is_empty() { return; }
++    let allow = &prefs().notify_apps;
++    let ts = now();
++    for (id, aumid, app, parts) in items {
++        if !new_ids.contains(&id) { continue; }
++        let Some(kind) = classify(&aumid, &app, allow) else { continue };
++        let title = parts.first().cloned().unwrap_or_default();
++        let body = if parts.len() > 1 { parts[1..].join(" ") } else { String::new() };
++        let label = if app.trim().is_empty() { kind.display_name().to_string() } else { app };
++        push(kind, label, title, body, 0, ts);
++    }
++}
++
++/// Polls both Windows Toast notifications (even with Explorer up) and local Kettu inbox.jsonl off the UI thread.
++pub fn poll() {
++    if BUSY.swap(true, Relaxed) {
++        return;
++    }
++    std::thread::spawn(|| {
++        unsafe {
++            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
++        }
++        poll_inbox();
++        poll_kettu();
++        poll_toasts();
++        BUSY.store(false, Relaxed);
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    static TEST_QUEUE_LOCK: Mutex<()> = Mutex::new(());
++
++    #[test]
++    fn classify_matches_wechat_qq_and_kettu_but_excludes_qqmusic() {
++        let allow: Vec<String> = ["wechat", "weixin", "微信", "qq", "kettu"].into_iter().map(String::from).collect();
++        assert_eq!(classify("D:\\wechat\\Weixin\\Weixin.exe", "微信", &allow), Some(AppKind::WeChat));
++        assert_eq!(classify("QQ", "QQ", &allow), Some(AppKind::Qq));
++        assert_eq!(classify("sh.kettu.app", "Kettu", &allow), Some(AppKind::Kettu));
++        assert_eq!(classify("Tencent.QQMusic", "QQ音乐", &allow), None);
++        assert_eq!(classify("QQMusic.exe", "QQ Music", &allow), None);
++        assert_eq!(classify("Google.Chrome", "Chrome", &allow), None);
++    }
++
++    #[test]
++    fn music_filter_allows_only_qqmusic_by_default() {
++        assert!(is_music_allowed(Source::Qq, false));
++        assert!(!is_music_allowed(Source::Netease, false));
++        assert!(!is_music_allowed(Source::Other, false));
++        assert!(is_music_allowed(Source::Netease, true));
++        assert!(is_music_allowed(Source::Other, true));
++    }
++
++    #[test]
++    fn parse_inbox_json_line() {
++        let parsed = parse_inbox_line(r#"{"app":"Kettu","title":"任务已完成","text":"v0.2.6 构建成功"}"#).unwrap();
++        assert_eq!(parsed.0, AppKind::Kettu);
++        assert_eq!(parsed.2, "任务已完成");
++        assert_eq!(parsed.3, "v0.2.6 构建成功");
++        assert!(parse_inbox_line("   ").is_none());
++        assert!(parse_inbox_line("not json").is_none());
++    }
++
++    #[test]
++    fn alert_queue_pauses_on_hover_and_expires_after() {
++        let _serial = TEST_QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        with_queue(|q| {
++            q.items.clear();
++            q.last_key.clear();
++            q.last_kind.clear();
++            q.hover_since = None;
++        });
++        push(AppKind::Kettu, "Kettu".into(), "Done".into(), "Task finished".into(), 0, 1000);
++        assert!(current(2000, false).is_some());
++        assert!(current(4000, true).is_some());
++        assert!(current(12000, true).is_some()); // still paused while hovering
++        assert!(current(12500, false).is_some()); // +8500 ms added to expiry (16500)
++        assert!(current(17000, false).is_none());
++    }
++
++    #[test]
++    fn kettu_snapshot_reports_only_finished_turns() {
++        let snap = |ids: &[&str], online: bool| {
++            serde_json::json!({
++                "hosts": [{ "online": online }],
++                "activeSessions": ids.iter().map(|id| serde_json::json!({ "sessionId": id, "project": "kettu" })).collect::<Vec<_>>()
++            })
++        };
++        let mut w = KettuWatch::default();
++        assert!(kettu_snapshot_step(&mut w, &snap(&["a", "b"], true)).is_empty()); // first look is the baseline
++        assert!(kettu_snapshot_step(&mut w, &snap(&["a", "b"], true)).is_empty());
++        assert_eq!(kettu_snapshot_step(&mut w, &snap(&["a"], true)), ["b"]);
++        assert!(kettu_snapshot_step(&mut w, &snap(&["a"], true)).is_empty());
++        assert_eq!(kettu_snapshot_step(&mut w, &snap(&[], true)), ["a"]);
++        assert!(kettu_snapshot_step(&mut w, &snap(&["c"], true)).is_empty()); // a new turn is not an ending
++        assert!(kettu_snapshot_step(&mut w, &snap(&[], false)).is_empty()); // Kettu quit: no fake completion
++        assert!(kettu_snapshot_step(&mut w, &snap(&["c"], true)).is_empty()); // and the next launch is re-primed
++    }
++
++    #[test]
++    fn kettu_alerts_are_deduplicated_with_toasts() {
++        let _serial = TEST_QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        with_queue(|q| {
++            q.items.clear();
++            q.last_key.clear();
++            q.last_kind.clear();
++            q.hover_since = None;
++        });
++        push(AppKind::Kettu, "Kettu".into(), "任务完成".into(), "first".into(), 0, 100_000);
++        push(AppKind::Kettu, "Kettu".into(), "Turn finished".into(), "second".into(), 0, 101_000);
++        assert_eq!(with_queue(|q| q.items.len()), 1);
++        assert_eq!(current(101_500, false).map(|a| a.text), Some("first".to_string()));
++        push(AppKind::Kettu, "Kettu".into(), "任务完成".into(), "third".into(), 0, 109_000);
++        assert_eq!(with_queue(|q| q.items.len()), 2);
++    }
++}
+diff --git a/plugins/topbar/src/island/personal/player.rs b/plugins/topbar/src/island/personal/player.rs
+index 768978e..b5e3a92 100644
+--- a/plugins/topbar/src/island/personal/player.rs
++++ b/plugins/topbar/src/island/personal/player.rs
+@@ -1,25 +1,73 @@
+ use super::*;
+ 
++unsafe fn find_qqmusic_exe() -> Option<String> {
++    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
++    let candidates = [
++        r"C:\Program Files (x86)\Tencent\QQMusic\QQMusic.exe",
++        r"C:\Program Files\Tencent\QQMusic\QQMusic.exe",
++    ];
++    for c in candidates {
++        if std::path::Path::new(c).is_file() {
++            return Some(c.to_string());
++        }
++    }
++    // Check App Paths registry key (handles custom install drives and versioned folders).
++    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
++        let key = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\QQMusic.exe");
++        let mut size = 0u32;
++        if RegGetValueW(hive, key.as_ptr(), null(), RRF_RT_REG_SZ, null_mut(), null_mut(), &mut size) == 0 && size > 2 {
++            let mut buf = vec![0u16; (size as usize / 2) + 1];
++            if RegGetValueW(hive, key.as_ptr(), null(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut size) == 0 {
++                let path = wstr_of(&buf).trim_matches('"').to_string();
++                if std::path::Path::new(&path).is_file() {
++                    return Some(path);
++                }
++            }
++        }
++    }
++    // Fallback: inspect any visible running QQMusic.exe window.
++    struct Ctx { found: Option<String> }
++    unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> i32 {
++        unsafe {
++            let exe = exe_of(h);
++            if exe.to_ascii_lowercase().ends_with("\\qqmusic.exe") && std::path::Path::new(&exe).is_file() {
++                (*(lp as *mut Ctx)).found = Some(exe);
++                return 0;
++            }
++            1
++        }
++    }
++    let mut ctx = Ctx { found: None };
++    EnumWindows(Some(cb), &mut ctx as *mut _ as LPARAM);
++    ctx.found
++}
++
+ unsafe fn badge(dc: HDC, m: &Media, x: i32, y: i32, d: i32, _fonts: &Fonts, accent: u32) {
+-    let (key, file) = match m.track.source {
+-        Source::Qq => (
+-            "qqmusic.exe",
+-            r"C:\Program Files (x86)\Tencent\QQMusic\QQMusic.exe",
+-        ),
+-        Source::Netease => (
+-            "cloudmusic.exe",
+-            r"C:\Program Files\NetEase\CloudMusic\cloudmusic.exe",
+-        ),
+-        _ => ("", ""),
++    let key = match m.track.source {
++        Source::Qq => "qqmusic.exe",
++        Source::Netease => "cloudmusic.exe",
++        _ => "",
+     };
+     if !key.is_empty() {
+         thread_local! {static ICONS:Cell<[Option<HICON>;2]>=const{Cell::new([None,None])};}
+         let i = (m.track.source == Source::Qq) as usize;
+         let mut icons = ICONS.get();
+-        let icon = *icons[i].get_or_insert_with(|| item_icon(file, sc(36)));
++        if icons[i].as_ref().is_none_or(|ic| ic.is_null()) {
++            let file = match m.track.source {
++                Source::Qq => find_qqmusic_exe().unwrap_or_default(),
++                Source::Netease => r"C:\Program Files\NetEase\CloudMusic\cloudmusic.exe".to_string(),
++                _ => String::new(),
++            };
++            if !file.is_empty() {
++                let ic = item_icon(&file, sc(36));
++                if !ic.is_null() { icons[i] = Some(ic); }
++            }
++        }
+         ICONS.set(icons);
+-        if !icon.is_null() && DrawIconEx(dc, x, y, icon, d, d, 0, null_mut(), DI_NORMAL) != 0 {
+-            return;
++        if let Some(icon) = icons[i].filter(|ic| !ic.is_null()) {
++            if DrawIconEx(dc, x, y, icon, d, d, 0, null_mut(), DI_NORMAL) != 0 {
++                return;
++            }
+         }
+         if TAPPS.with_borrow(|apps| {
+             apps.iter()
+@@ -277,3 +325,49 @@ pub(in crate::custom_island) unsafe fn paint(
+         }
+     }
+ }
++
++/// Paints a sleek notification pill for WeChat, QQ, or Kettu task updates (no clock/date/battery).
++pub(in crate::custom_island) unsafe fn paint_alert(
++    dc: HDC,
++    w: i32,
++    h: i32,
++    alert: &notify::Alert,
++    fonts: &Fonts,
++    _px: &mut [u32],
++    _surface: &[u32],
++) {
++    if h < sc(30) { return; }
++    let dark = !style().light();
++    let (ink, dim) = if dark {
++        (rgb(250, 251, 255), rgb(192, 204, 222))
++    } else {
++        (rgb(17, 29, 49), rgb(65, 83, 108))
++    };
++    let badge_c = alert.kind.accent();
++    let d = sc(38).min(h - sc(18)).max(sc(22));
++    let bx = sc(18);
++    let by = (h - d) / 2;
++    let badge_r = RECT { left: bx, top: by, right: bx + d, bottom: by + d };
++    round_fill(dc, badge_r, badge_c, d as f32);
++    SelectObject(dc, fonts.semi);
++    text(dc, alert.kind.tag(), badge_r, rgb(255, 255, 255), DT_CENTER);
++
++    let left = bx + d + sc(12);
++    let right = w - sc(20);
++    let line1 = if alert.title.is_empty() { alert.app.as_str() } else { alert.title.as_str() };
++    let line2 = if alert.text.is_empty() {
++        if alert.kind == notify::AppKind::Kettu { "点击查看 Kettu" } else { "点击打开" }
++    } else {
++        alert.text.as_str()
++    };
++    let has_tag = !alert.title.is_empty() && !alert.app.eq_ignore_ascii_case(&alert.title);
++    let header_r = RECT { left, top: sc(13), right: right - if has_tag { sc(58) } else { 0 }, bottom: sc(36) };
++    SelectObject(dc, fonts.title);
++    text(dc, line1, header_r, ink, DT_LEFT);
++    if has_tag {
++        SelectObject(dc, fonts.small);
++        text(dc, &alert.app, RECT { left: right - sc(56), top: sc(14), right, bottom: sc(35) }, badge_c, DT_RIGHT);
++    }
++    SelectObject(dc, fonts.small);
++    text(dc, line2, RECT { left, top: sc(37), right, bottom: h - sc(12) }, dim, DT_LEFT);
++}
+diff --git a/plugins/topbar/src/main.rs b/plugins/topbar/src/main.rs
+index 0889350..71a3147 100644
+--- a/plugins/topbar/src/main.rs
++++ b/plugins/topbar/src/main.rs
+@@ -186,7 +186,7 @@ const BELL: i32 = -30; // the macOS style's notification bell, left of the clock
+ // The right group: the language label, then one pill with the wifi, the volume and (on a laptop) the battery with its
+ // percentage. layout() adds these up and paint() draws them at the same offsets, so the group is as wide as it draws.
+ const SYS_LANG: i32 = 42; // the language label's slot
+-fn wifi_slot() -> i32 { if dock() { 0 } else { 32 } } // the wifi icon's slot
++fn wifi_slot() -> i32 { if dock() { 28 } else { 32 } } // the wifi icon's slot
+ fn volume_slot() -> i32 { if dock() { 28 } else { 22 } } // the volume glyph
+ const SYS_BAT_W: i32 = 22; // the battery itself
+ const SYS_BAT_PCT: i32 = 40; // the percentage next to it
+@@ -833,7 +833,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
+         }
+         let w = lp as HWND;
+         match wp {
+-            0x8006 => FLASH.with_borrow_mut(|f| if !f.contains(&w) { f.push(w) }), // HSHELL_FLASH
++            0x8006 => {
++                FLASH.with_borrow_mut(|f| if !f.contains(&w) { f.push(w) }); // HSHELL_FLASH
++                if island::personal::prefs().enabled && island::personal::prefs().notify {
++                    island::personal::notify::on_flash(w);
++                }
++            }
+             4 | 0x8004 | 2 => FLASH.with_borrow_mut(|f| f.retain(|&x| x != w)), // activated (HSHELL_WINDOWACTIVATED / RUDEAPPACTIVATED), destroyed
+             _ => return 0,
+         }
+@@ -1723,6 +1728,10 @@ mod tests {
+     #[test]
+     fn single_layout_indicator_has_a_compact_slot() {
+         use super::*;
++        if dock() && !mac_dock() {
++            assert_eq!(lang_slot(), 0);
++            return;
++        }
+         let saved = LANG_LABEL.replace("ENG".to_string());
+         assert_eq!(lang_slot(), SYS_LANG);
+         LANG_LABEL.set("中".to_string());
+@@ -1738,10 +1747,11 @@ mod tests {
+         if mac_dock() {
+             return; // this PC runs the Oxid dock, which lays the group out by its symbols' ink (mac::status)
+         }
++        let lw = lang_slot();
+         BAT.set((-1, false)); // a desktop: no battery in the group
+-        assert_eq!(sys_w(), SYS_LANG + wifi_slot() + volume_slot() + SYS_END);
++        assert_eq!(sys_w(), lw + wifi_slot() + volume_slot() + SYS_END);
+         BAT.set((80, false));
+-        assert_eq!(sys_w(), SYS_LANG + wifi_slot() + volume_slot() + SYS_BAT + SYS_END);
++        assert_eq!(sys_w(), lw + wifi_slot() + volume_slot() + SYS_BAT + SYS_END);
+         BAT.set((-1, false));
+     }
+ 
+diff --git a/plugins/topbar/src/paint.rs b/plugins/topbar/src/paint.rs
+index 83f7722..f1b76ca 100644
+--- a/plugins/topbar/src/paint.rs
++++ b/plugins/topbar/src/paint.rs
+@@ -673,26 +673,32 @@ pub(super) unsafe fn paint(hwnd: HWND) {
+     paint_power(dc, &l, hot, f_glyph, |s, len| RECT { left: s, top, right: s + len, bottom: bot });
+     let tb = RECT { left: l.sys.0, top, right: l.sys.1, bottom: bot };
+     let lang_width = sc(lang_slot());
+-    let lang_bg = if dock() {
+-        language_highlight(tb.left, mid, lang_width, sc(12), sc(28))
+-    } else {
+-        cell(tb.left, lang_width)
+-    };
+-    glow(dc, LANG, hot == LANG, lang_bg, pal().bg, pal().hover, radius);
+-    let grp = if dock() && BAT.get().0 < 0 {
+-        let center = tb.left + sc(lang_slot()) + sc(volume_slot()) / 2;
++    if lang_width > 0 {
++        let lang_bg = if dock() {
++            language_highlight(tb.left, mid, lang_width, sc(12), sc(28))
++        } else {
++            cell(tb.left, lang_width)
++        };
++        glow(dc, LANG, hot == LANG, lang_bg, pal().bg, pal().hover, radius);
++    }
++    let grp = if dock() && BAT.get().0 < 0 && wifi_slot() == 0 {
++        let center = tb.left + lang_width + sc(volume_slot()) / 2;
+         icon_highlight(center, mid, sc(12))
+     } else {
+-        RECT { left: tb.left + sc(lang_slot() + 2), top, right: tb.right, bottom: bot }
++        RECT { left: tb.left + if lang_width > 0 { sc(lang_slot() + 2) } else { 0 }, top, right: tb.right, bottom: bot }
+     };
+     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
+     if tg > 0.01 || pg > 0.0 {
+         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), radius);
+     }
+-    let x = tb.left + sc(lang_slot());
+-    SelectObject(dc, f_bold);
+-    LANG_LABEL.with_borrow(|label| text(dc, label, cell(tb.left, sc(lang_slot())), pal().text, DT_CENTER));
+-    if !dock() { net_icon(dc, x + sc(wifi_slot()) / 2, mid, icon_sc(17), f_glyph); }
++    let x = tb.left + lang_width;
++    if lang_width > 0 {
++        SelectObject(dc, f_bold);
++        LANG_LABEL.with_borrow(|label| text(dc, label, cell(tb.left, lang_width), pal().text, DT_CENTER));
++    }
++    if sc(wifi_slot()) > 0 {
++        net_icon(dc, x + sc(wifi_slot()) / 2, mid, icon_sc(17), f_glyph);
++    }
+     SelectObject(dc, f_glyph);
+     let (vol, muted) = VOL.get();
+     let vg = if muted || vol == 0 { "\u{E74F}" } else if vol < 34 { "\u{E993}" } else if vol < 67 { "\u{E994}" } else { "\u{E995}" };
+diff --git a/plugins/topbar/src/pins.rs b/plugins/topbar/src/pins.rs
+index 638474c..ca2bc35 100644
+--- a/plugins/topbar/src/pins.rs
++++ b/plugins/topbar/src/pins.rs
+@@ -8,6 +8,56 @@ pub(super) fn unpinned_file() -> PathBuf {
+     appdata_file(r"topbar-taskband\unpinned.txt")
+ }
+ 
++/// YoloDesktop-owned persistent pin list so user-pinned apps survive reboot even if Windows Taskband omits or resets them.
++pub(super) fn extra_pins_file() -> PathBuf {
++    appdata_file(r"topbar-taskband\extra-pins.txt")
++}
++
++fn read_extra_pins() -> Vec<(String, String, String)> {
++    std::fs::read_to_string(extra_pins_file())
++        .unwrap_or_default()
++        .lines()
++        .filter_map(|l| {
++            let mut it = l.splitn(3, '\t');
++            let name = it.next()?.trim();
++            let target = it.next()?.trim();
++            let args = it.next().unwrap_or("").trim();
++            (!name.is_empty() && !target.is_empty()).then(|| (name.to_string(), target.to_string(), args.to_string()))
++        })
++        .collect()
++}
++
++fn write_extra_pins(items: &[(String, String, String)]) {
++    let _ = std::fs::create_dir_all(appdata_file("topbar-taskband"));
++    let body: String = items
++        .iter()
++        .map(|(n, t, a)| {
++            let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
++            format!("{}\t{}\t{}\n", clean(n), clean(t), clean(a))
++        })
++        .collect();
++    let _ = std::fs::write(extra_pins_file(), body);
++}
++
++fn upsert_extra_pin(file_name: &str, target: &str, args: &str) {
++    if file_name.is_empty() || target.is_empty() { return; }
++    let mut items = read_extra_pins();
++    let key = (target.to_lowercase(), args.to_lowercase());
++    items.retain(|(n, t, a)| !(n.eq_ignore_ascii_case(file_name) || (t.to_lowercase(), a.to_lowercase()) == key));
++    items.push((file_name.to_string(), target.to_lowercase(), args.to_string()));
++    write_extra_pins(&items);
++}
++
++fn remove_extra_pin(file_name: &str, target: &str, args: &str) {
++    let mut items = read_extra_pins();
++    let before = items.len();
++    let key = (target.to_lowercase(), args.to_lowercase());
++    items.retain(|(n, t, a)| !(n.eq_ignore_ascii_case(file_name) || (!target.is_empty() && (t.to_lowercase(), a.to_lowercase()) == key)));
++    if items.len() != before {
++        write_extra_pins(&items);
++    }
++}
++
+ pub(super) fn key_line(k: &(String, String)) -> String {
+     format!("{}|{}", k.0, k.1)
+ }
+@@ -84,7 +134,28 @@ pub(super) unsafe fn load_pins() {
+     file_manager::INSTALLED.set(replacement.clone());
+     PINS.with_borrow_mut(|pins| pins.drain(..).for_each(|p| { DestroyIcon(p.icon); }));
+     let dir = PathBuf::from(appdata).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+-    let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).collect();
++    let _ = std::fs::create_dir_all(&dir);
++    let gone_list: Vec<String> = std::fs::read_to_string(unpinned_file()).unwrap_or_default().lines().map(str::to_string).collect();
++    // Restore any user-pinned shortcut recorded in extra-pins.txt if Windows cleared or omitted it across reboot.
++    for (fname, target, args) in read_extra_pins() {
++        let key = (target.to_lowercase(), args.to_lowercase());
++        if gone_list.contains(&key_line(&key)) {
++            continue;
++        }
++        let dest = dir.join(&fname);
++        if !dest.exists() && std::path::Path::new(&target).exists() {
++            let lnk = wide(&dest.to_string_lossy());
++            let _ = (|| -> Option<()> {
++                let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
++                sl.SetPath(PCWSTR(wide(&target).as_ptr())).ok()?;
++                if !args.is_empty() {
++                    sl.SetArguments(PCWSTR(wide(&args).as_ptr())).ok()?;
++                }
++                sl.cast::<IPersistFile>().ok()?.Save(PCWSTR(lnk.as_ptr()), true).ok()
++            })();
++        }
++    }
++    let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).collect();
+     files.sort();
+     // keep a copy of every pin shortcut, for taskband_links() to restore from (copies of pins removed in Windows are harmless: only a pin Windows still lists is restored)
+     let bk = appdata_file(r"topbar-taskband\backup");
+@@ -111,7 +182,22 @@ pub(super) unsafe fn load_pins() {
+     let order: Vec<String> = std::fs::read_to_string(pin_order_file()).unwrap_or_default().lines().map(|l| l.to_lowercase()).collect();
+     files.sort_by_key(|f| order.iter().position(|n| *n == f.file_name().unwrap_or_default().to_string_lossy().to_lowercase()).unwrap_or(usize::MAX));
+     let suppressed = std::fs::read_to_string(unpinned_file()).unwrap_or_default().lines().any(|s| s == file_manager::UNPINNED);
+-    PINS.set(load_pin_files(files, replacement.as_deref(), suppressed));
++    let loaded = load_pin_files(files, replacement.as_deref(), suppressed);
++    // Keep the durable copy in step with every pin currently on the bar, not only ones pinned this session,
++    // so existing pins are restored after Windows clears or resets its TaskBar folder across a reboot.
++    let mut durable: Vec<(String, String, String)> = Vec::new();
++    for p in &loaded {
++        if p.file_manager || p.target.is_empty() {
++            continue;
++        }
++        let Some(fname) = std::path::Path::new(&wstr_of(&p.lnk)).file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
++        if fname.is_empty() || durable.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&fname)) {
++            continue;
++        }
++        durable.push((fname, p.target.to_lowercase(), p.args.clone()));
++    }
++    write_extra_pins(&durable);
++    PINS.set(loaded);
+     // topbar-taskband\pins.log: one line per pin, problems marked, so a blank icon or a dead pin shows up without looking at the bar
+     let log: String = PINS.with_borrow(|p| p.iter().map(|x| format!("{}{} | {} {}\n", if x.icon.is_null() { "NO-ICON " } else { "" }, if !x.target.is_empty() && !std::path::Path::new(&x.target).exists() { "MISSING-TARGET" } else { "ok" }, x.target, x.args)).collect());
+     let _ = std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log);
+@@ -211,6 +297,9 @@ pub(super) unsafe fn unpin(i: usize) {
+         let _ = std::fs::write(unpinned_file(), t);
+     }
+     let _ = std::fs::remove_file(String::from_utf16_lossy(&p.lnk[..n]));
++    let fname = std::path::Path::new(&String::from_utf16_lossy(&p.lnk[..n])).file_name().unwrap_or_default().to_string_lossy().into_owned();
++    remove_extra_pin(&fname, &p.target, &p.args);
++    save_pin_order();
+     DestroyIcon(p.icon);
+ }
+ 
+@@ -289,7 +378,11 @@ pub(super) unsafe fn pin_exe(path: &str, args: &str) {
+             let _ = std::fs::write(unpinned_file(), t.lines().filter(|l| *l != line).map(|l| format!("{l}\n")).collect::<String>());
+         }
+         let icon = lnk_icon(&lnk, exe);
+-        PINS.with_borrow_mut(|p| p.push(Pin { lnk, target: exe.to_string(), args, aumid: String::new(), icon, file_manager: manager.is_some() }));
++        PINS.with_borrow_mut(|p| p.push(Pin { lnk, target: exe.to_string(), args: args.clone(), aumid: String::new(), icon, file_manager: manager.is_some() }));
++        if let Some(fname) = file.file_name() {
++            upsert_extra_pin(&fname.to_string_lossy(), exe, &args);
++        }
++        save_pin_order();
+     }
+ }
+ 
+diff --git a/plugins/topbar/src/quick.rs b/plugins/topbar/src/quick.rs
+index ddccf03f16ef0b9fa11470d3c8c83a41c2f1f213..09099f75702b25e3206bca73bad47bd62b391dbc 100644
+GIT binary patch
+delta 248
+zcmdmep7Hxd#tk}-%nH?9lMTH@xN=fU6pD+I6>JqI>o_V-{^%*`RZx_gR;;0^ms?t#
+znH-;(SE*19R-$OD5S(9Hl$>g1<zJGKTBJ~`keXAR3YE1*$OaZF)N&~R!Q^{h;*--H
+z<*Y%R%rpf>EJlMBg5*J<D7B=tC{H0VCr2+WGcQG>rnqLZqPNs!IY&N5umhzOQ0&pv
+Vw1(^7T;~|fEr?;m=CeNUqyXUPP6hw~
+
+delta 47
+zcmex<k#YBV#tk}-lYJc(`4w%0^Gl18Q?0E0OEOZ6Cf{?^*u2`wmwWOiKef%qen+GL
+D$G;M#
+

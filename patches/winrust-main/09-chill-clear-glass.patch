@@ -1,0 +1,79 @@
+diff --git a/plugins/topbar/src/custom_island.rs b/plugins/topbar/src/custom_island.rs
+index 090b4fc..ad67440 100644
+--- a/plugins/topbar/src/custom_island.rs
++++ b/plugins/topbar/src/custom_island.rs
+@@ -461,15 +461,23 @@ unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>, alert: Option<&per
+     pill_mask(dc, w, h, radius, notch());
+     let mask: Vec<u8> = px.iter().map(|p| (p >> 8 & 0xFF) as u8).collect(); // green channel = coverage
+ 
+-    // 2. the content on the bar's own colours, a hairline of its line colour around it
++    // 2. the glass surface: real clear Liquid Glass sampled behind the island when the profile asks for it,
++    // otherwise the classic pill in the bar's own colours with a hairline of its line colour around it
+     let p = pal();
+     let dib = |c: u32| (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255); // COLORREF -> DIB pixel
+-    px.fill(dib(p.line));
+-    let inset = sc(1).max(1) as f32;
+-    let (iy, ih) = if notch() { (0.0, h as f32 - inset) } else { (inset, h as f32 - 2.0 * inset) };
+-    gp_rounded(dc, inset, iy, w as f32 - 2.0 * inset, ih, (radius - 2.0 * inset).max(1.0), notch(), 0xFF00_0000 | dib(p.bg));
+-    GdiFlush();
+-    if glass {personal::surface(px,w,h,radius,!style().light());}
++    let liquid_glass = glass && !notch() && i18n::style::glass_cfg().liquid;
++    if liquid_glass {
++        // `radius` here is the corner diameter for GDI+; Liquid Glass takes the corner radius.
++        crate::liquid::overlay(hwnd, px.as_mut_ptr(), w, h, (radius * 0.5).round() as i32, (sx, sy));
++        GdiFlush();
++    } else {
++        px.fill(dib(p.line));
++        let inset = sc(1).max(1) as f32;
++        let (iy, ih) = if notch() { (0.0, h as f32 - inset) } else { (inset, h as f32 - 2.0 * inset) };
++        gp_rounded(dc, inset, iy, w as f32 - 2.0 * inset, ih, (radius - 2.0 * inset).max(1.0), notch(), 0xFF00_0000 | dib(p.bg));
++        GdiFlush();
++        if glass {personal::surface(px,w,h,radius,!style().light());}
++    }
+     let surface=if custom {px.to_vec()}else{Vec::new()};
+     SetBkMode(dc, TRANSPARENT as i32);
+     let fonts = island_fonts();
+diff --git a/plugins/topbar/src/liquid.rs b/plugins/topbar/src/liquid.rs
+index acd2739..b96a0a9 100644
+--- a/plugins/topbar/src/liquid.rs
++++ b/plugins/topbar/src/liquid.rs
+@@ -633,6 +633,39 @@ pub(crate) unsafe fn base(hwnd: HWND, bits: *mut u32, w: i32, h: i32, radius: i3
+     });
+ }
+ 
++thread_local! {
++    /// When the floating island last looked behind itself; it refreshes its backdrop at most twice a second.
++    static OVERLAY_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
++}
++
++/// Fills a free-floating overlay's frame (the Dynamic Island) with clear glass sampled behind its window.
++/// `at` is where the frame will be shown. The caller paints its content on top and applies its own fade mask.
++pub(crate) unsafe fn overlay(hwnd: HWND, bits: *mut u32, w: i32, h: i32, radius: i32, at: (i32, i32)) {
++    if bits.is_null() || w <= 0 || h <= 0 {
++        return;
++    }
++    let now = std::time::Instant::now();
++    let refresh = OVERLAY_AT.with(|t| {
++        let due = t.get().is_none_or(|prev| now.saturating_duration_since(prev).as_millis() >= 500);
++        if due {
++            t.set(Some(now));
++        }
++        due
++    });
++    CACHE.with_borrow_mut(|c| {
++        let e = c.entry(hwnd as isize).or_default();
++        // The window is already (or about to be) showing this frame: never sample the island into itself.
++        e.shown = true;
++        if refresh {
++            e.cap = Area::default();
++            e.cap_px.clear();
++        }
++    });
++    home(Some(at));
++    base(hwnd, bits, w, h, radius.max(0), Mat::Bar, false);
++    home(None);
++}
++
+ /// Use the old translucent material until a real render succeeds, including on
+ /// unsupported adapters and after a lost graphics device.
+ pub(crate) unsafe fn capsule(hwnd: HWND, bits: *mut u32, w: i32, h: i32) -> bool {

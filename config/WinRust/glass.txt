@@ -1,6 +1,6 @@
 liquid=1
-tint=27
-clarity=19
+tint=4
+clarity=92
 appearance=2
 search=1
 taskview=1

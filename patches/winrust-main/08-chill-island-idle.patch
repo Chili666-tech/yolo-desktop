@@ -1,0 +1,167 @@
+diff --git a/plugins/topbar/src/custom_island.rs b/plugins/topbar/src/custom_island.rs
+index 1e9f6ba..1d11c17 100644
+--- a/plugins/topbar/src/custom_island.rs
++++ b/plugins/topbar/src/custom_island.rs
+@@ -323,6 +323,19 @@ fn media_worker(rx: std::sync::mpsc::Receiver<()>) {
+     }
+ }
+ 
++/// While only the idle pill shows, clicks belong to the app under it; an alert or QQ Music takes them.
++unsafe fn island_click_through(h: HWND, on: bool) {
++    if h.is_null() {
++        return;
++    }
++    let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
++    let flag = WS_EX_TRANSPARENT;
++    let want = if on { ex | flag } else { ex & !flag };
++    if want != ex {
++        SetWindowLongPtrW(h, GWL_EXSTYLE, want as isize);
++    }
++}
++
+ /// One frame: the spring, the fade, the window's place, the drawing; returns whether anything still moves.
+ unsafe fn step() -> bool {
+     let prefs = personal::prefs();
+@@ -334,7 +347,7 @@ unsafe fn step() -> bool {
+     let lock_hover = quiet && prefs.no_hover_expand;
+     let hover_now = ST.with_borrow(|s| s.hover && s.alpha > 0.5);
+     let alert = if quiet && prefs.notify { personal::notify::current(t, hover_now) } else { None };
+-    let (hwnd, moving, want_on) = ST.with_borrow_mut(|s| {
++    let (hwnd, moving, want_on, interactive) = ST.with_borrow_mut(|s| {
+         if s.was_playing && !playing && m.is_some() {
+             s.pause_until = t + 8000;
+         } else if playing {
+@@ -346,8 +359,12 @@ unsafe fn step() -> bool {
+             // Fold is a stock-island gesture; the quiet profile hides itself when there is nothing to say.
+             s.folded = false;
+         }
+-        let music_active = m.is_some() && (playing || s.pinned || t < s.pause_until);
+-        let music_visible = music_active && !s.folded;
++        if m.is_none() {
++            s.pinned = false; // an idle pill has nothing to pin open
++        }
++        // A paused QQ Music track keeps its pill for the short grace; after that the idle island returns.
++        let media_on = m.is_some() && (playing || s.pinned || t < s.pause_until);
++        let music_visible = media_on && !s.folded;
+         let want_on = on() && !fs && if hide_idle { alert.is_some() || music_visible } else { true };
+         if !want_on && s.alpha <= 0.01 {
+             s.pinned = false;
+@@ -364,11 +381,19 @@ unsafe fn step() -> bool {
+             Size::Alert
+         } else {
+             let eff_hover = s.hover && !lock_hover;
+-            let size_playing = playing || (quiet && m.is_some() && t < s.pause_until);
+-            let base = target(eff_hover, s.pinned || keep_open, s.folded, t < s.peek_until, slim_allowed(), size_playing);
+-            if quiet { personal::size(base, focus, eff_hover, prefs.hover_only) } else { base }
++            let size_playing = playing || (quiet && media_on);
++            let pin_expand = s.pinned && media_on;
++            let base = target(eff_hover, pin_expand || keep_open, s.folded, t < s.peek_until, slim_allowed(), size_playing);
++            if !quiet {
++                base
++            } else if lock_hover {
++                // Like v0.2.5 at rest: the compact pill over a maximized app, otherwise the slim line or compact pill.
++                if focus && !media_on { Size::Compact } else { base }
++            } else {
++                personal::size(base, focus, eff_hover, prefs.hover_only)
++            }
+         };
+-        let (tw, th) = dims(size, playing || m.is_some(), m.is_some());
++        let (tw, th) = dims(size, playing || media_on, media_on);
+         // real elapsed time: a late WM_TIMER must not slow the animation down (clamped after a rest)
+         let dt = (t.saturating_sub(s.last_frame) as f32 / 1000.0).clamp(0.004, 0.05);
+         s.last_frame = t;
+@@ -392,7 +417,7 @@ unsafe fn step() -> bool {
+         }
+         // the equalizer moves while music plays in the compact size; an expanded island shows the play state instead
+         let animating = !settled || (alert.is_none() && playing && (prefs.enabled || size == Size::Compact) && s.alpha > 0.0);
+-        (s.hwnd, animating, want_on)
++        (s.hwnd, animating, want_on, alert.is_some() || media_on)
+     });
+     let alpha = ST.with_borrow(|s| s.alpha);
+     if alpha <= 0.0 {
+@@ -402,7 +427,8 @@ unsafe fn step() -> bool {
+         }
+         return moving && want_on;
+     }
+-    render(hwnd, m.as_ref(), alert.as_ref());
++    island_click_through(hwnd, !interactive);
++    render(hwnd, if interactive { m.as_ref() } else { None }, alert.as_ref());
+     moving
+ }
+ 
+diff --git a/plugins/topbar/src/island/personal/mod.rs b/plugins/topbar/src/island/personal/mod.rs
+index bc3c14f..e4d7a5b 100644
+--- a/plugins/topbar/src/island/personal/mod.rs
++++ b/plugins/topbar/src/island/personal/mod.rs
+@@ -53,7 +53,7 @@ pub fn prefs() -> &'static Prefs {
+             lyrics: on("lyrics"),
+             hover_only: on("hover_only"),
+             glass: on("glass"),
+-            hide_idle: on_default("hide_idle", true),
++            hide_idle: on_default("hide_idle", false),
+             no_hover_expand: on_default("no_hover_expand", true),
+             no_status: on_default("no_status", true),
+             notify: on_default("notify", true),
+diff --git a/plugins/topbar/src/mac.rs b/plugins/topbar/src/mac.rs
+index a8480ef..b0e9b9f 100644
+--- a/plugins/topbar/src/mac.rs
++++ b/plugins/topbar/src/mac.rs
+@@ -55,9 +55,9 @@ pub(crate) fn side() -> (f32, f32) {
+     i18n::style::dock_side(sizes().1)
+ }
+ 
+-/// The dock's status group, px from its left edge: the language's slot, then one pill with the network symbol, the
+-/// volume and the battery with its percentage. The three symbols are one height, and the air between their ink is
+-/// the same as at the pill's two ends.
++/// The dock's status group, px from its left edge: one pill with the network symbol, the volume and the battery
++/// with its percentage. The language slot stays at zero so the right side shows the network state, not the layout.
++/// The three symbols are one height, and the air between their ink is the same as at the pill's two ends.
+ #[derive(Clone, Copy, PartialEq, Debug, Default)]
+ pub(crate) struct Status {
+     pub lang: i32,      // the language slot's width
+@@ -75,9 +75,9 @@ pub(crate) struct Status {
+ pub(crate) fn status_layout(u: f32, vol_w: i32, pct_w: Option<i32>) -> Status {
+     let r = |v: f32| (v * u).round() as i32;
+     let (pad, gap) = (r(9.0), r(9.0));
+-    let (lang, size) = (r(36.0), r(13.5)); // as tall as the volume glyph's ink
++    let (lang, size) = (0, r(13.5)); // as tall as the volume glyph's ink; no language slot
+     let wifi_w = (size as f32 * 1.25).round() as i32;
+-    let pill = lang + r(2.0);
++    let pill = 0;
+     let x0 = pill + pad;
+     let vol = x0 + wifi_w + gap;
+     let mut st = Status { lang, pill, wifi: (x0 + wifi_w / 2, size), vol, bat: (-1, r(22.0), r(11.0)), cuts: (vol - gap / 2, i32::MAX), ..Default::default() };
+@@ -1005,13 +1005,17 @@ pub(crate) unsafe fn paint(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
+     paint_power(dc, &l, hot, f_glyph, |s, len| RECT { left: s, top, right: s + len, bottom: bot });
+     let tb = RECT { left: l.sys.0, top, right: l.sys.1, bottom: bot };
+     let (st, vink) = status();
+-    wash(dc, cell(tb.left, st.lang), lit(LANG, hot == LANG), sc(8));
++    if st.lang > 0 {
++        wash(dc, cell(tb.left, st.lang), lit(LANG, hot == LANG), sc(8));
++    }
+     let grp = RECT { left: tb.left + st.pill, top, right: tb.right, bottom: bot };
+     let tg = hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick));
+     wash(dc, grp, tg * 0.1 + press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)) * 0.07, sc(8));
+-    SelectObject(dc, f_small);
+-    let lang = LANG_LABEL.with_borrow(|label| shelf::short_lang(label)); // EN, AR: two letters, as on the notch
+-    text(dc, &lang, cell(tb.left, st.lang), mix(ink, pal().dim, 0.3), DT_CENTER);
++    if st.lang > 0 {
++        SelectObject(dc, f_small);
++        let lang = LANG_LABEL.with_borrow(|label| shelf::short_lang(label)); // EN, AR: two letters, as on the notch
++        text(dc, &lang, cell(tb.left, st.lang), mix(ink, pal().dim, 0.3), DT_CENTER);
++    }
+     net_icon(dc, tb.left + st.wifi.0, mid, st.wifi.1, f_glyph);
+     SelectObject(dc, f_glyph);
+     let (vol, muted) = VOL.get();
+diff --git a/plugins/topbar/src/shelf.rs b/plugins/topbar/src/shelf.rs
+index 24ffc14..53d37c7 100644
+--- a/plugins/topbar/src/shelf.rs
++++ b/plugins/topbar/src/shelf.rs
+@@ -419,6 +419,7 @@ mod tests {
+         let s = crate::mac::status_layout(3.0, 45, Some(66));
+         let wifi = (s.wifi.0 - 25, s.wifi.0 - 25 + 51); // a 41 px symbol is 51 px wide
+         let pad = wifi.0 - s.pill;
++        assert_eq!(s.lang, 0); // the language slot is gone: the network state owns the right side
+         assert_eq!(pad, 27);
+         assert_eq!((s.vol - wifi.1, s.bat.0 - (s.vol + 45)), (pad, pad)); // the same air between the three
+         assert_eq!(s.w - (s.pct + 66), pad); // and after the percentage

@@ -1409,15 +1409,15 @@ index 638474c..ca2bc35 100644
  }
  
 diff --git a/plugins/topbar/src/quick.rs b/plugins/topbar/src/quick.rs
-index ddccf03f16ef0b9fa11470d3c8c83a41c2f1f213..09099f75702b25e3206bca73bad47bd62b391dbc 100644
+index ddccf03f16ef0b9fa11470d3c8c83a41c2f1f213..73b3f35df7ca593efa3f12e5a5b7365a21c89967 100644
 GIT binary patch
-delta 248
-zcmdmep7Hxd#tk}-%nH?9lMTH@xN=fU6pD+I6>JqI>o_V-{^%*`RZx_gR;;0^ms?t#
-znH-;(SE*19R-$OD5S(9Hl$>g1<zJGKTBJ~`keXAR3YE1*$OaZF)N&~R!Q^{h;*--H
-z<*Y%R%rpf>EJlMBg5*J<D7B=tC{H0VCr2+WGcQG>rnqLZqPNs!IY&N5umhzOQ0&pv
-Vw1(^7T;~|fEr?;m=CeNUqyXUPP6hw~
+delta 256
+zcmdmep7HlZ#tp0OnQ}`vue5JwWLBu=nr!GL!j+R+qEK9vtYE7!S;tXv@<&feuY#h~
+zv|<fSz1-5`%;fmQyh?>?uo6XEh2Z?sqU2O7EB}&=)FOpih18tlRH&>iLN>5ap_WSl
+z2qxe25}%yrC}$1gWTq)7Vlf)55F`%*MX4pFMR^K|IXQZ1nRzK1HN`cP6}_b<%Q^Bf
+ef*mNOfMSoPrZrsu<~qk<Zb1wiHlOu*Cj|gsyitk(
 
-delta 47
-zcmex<k#YBV#tk}-lYJc(`4w%0^Gl18Q?0E0OEOZ6Cf{?^*u2`wmwWOiKef%qen+GL
-D$G;M#
+delta 48
+zcmV-00MGyX(E+>90kEq-v#&pa0h3WdArB!vQ*U*0V`VxzPjqNya+BggD6_9ZO$)OT
+GPU;%^*b|@t
 

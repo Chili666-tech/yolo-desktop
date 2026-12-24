@@ -54,6 +54,7 @@ Section -Prepare
  Delete "$INSTDIR\updates.on"
  Delete "${MENU}\Rust 任务管理器.lnk"
  Delete "${MENU}\台前调度.lnk"
+ Delete "${MENU}\检查更新.lnk"
  DeleteRegValue HKCU "${RUNKEY}" "YoloDesktop"
  SetOutPath "$INSTDIR\licenses"
  File "LICENSE"
@@ -95,7 +96,7 @@ SectionEnd
 Section "登录时启动所选桌面组件" Login
  WriteRegStr HKCU "${RUNKEY}" "YoloDesktop" '"$INSTDIR\DesktopControl.exe" --start'
 SectionEnd
-Section "接收 YOLO Desktop 更新提醒" Updates
+Section /o "上游更新提醒（Chill 版已停用）" Updates
  !insertmacro Flag updates
 SectionEnd
 Section /o "允许向 LRCLIB 发送歌名和歌手查询歌词" Lyrics
@@ -113,9 +114,9 @@ Section -Finish
  SetOutPath "$INSTDIR"
  CreateShortcut "${MENU}\启动 YOLO Desktop.lnk" "$INSTDIR\DesktopControl.exe" "--start"
  CreateShortcut "${MENU}\退出并恢复桌面.lnk" "$INSTDIR\DesktopControl.exe" "--stop"
- CreateShortcut "${MENU}\检查更新.lnk" "$INSTDIR\DesktopControl.exe" "--check"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  CreateShortcut "${MENU}\一键卸载 YOLO Desktop.lnk" "$INSTDIR\Uninstall.exe" "/S"
+ Delete "$INSTDIR\updates.on"
  WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
  WriteRegStr HKCU "${KEY}" "DisplayName" "${APP}"
  WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VER}"
@@ -161,7 +162,6 @@ Function .onInit
  !insertmacro restore ${Drawer} 2
  !insertmacro restore ${Task} 3
  !insertmacro restore ${Login} 4
- !insertmacro restore ${Updates} 5
  fresh:
  IfFileExists "$LOCALAPPDATA\YoloDesktop\WinRust\Island\profile.ini" 0 +2
  SectionSetText ${Lyrics} ""
@@ -183,7 +183,7 @@ FunctionEnd
  !insertmacro MUI_DESCRIPTION_TEXT ${Lyrics} "优先读取本地 LRC。缺失时允许查询 LRCLIB 并在本机缓存结果。不勾选仍可使用本地歌词。"
  !insertmacro MUI_DESCRIPTION_TEXT ${Task} "从开始菜单打开，保留系统任务管理器。"
  !insertmacro MUI_DESCRIPTION_TEXT ${Login} "登录当前 Windows 账户后启动桌面组件。"
- !insertmacro MUI_DESCRIPTION_TEXT ${Updates} "运行期间每 30 分钟向 GitHub 检查一次。点击同意后下载并验证签名。"
+ !insertmacro MUI_DESCRIPTION_TEXT ${Updates} "Chill 定制版固定为 v0.2.6，已停用上游自动更新，避免覆盖本地修改。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"
  SetShellVarContext current

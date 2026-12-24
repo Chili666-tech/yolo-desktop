@@ -412,10 +412,10 @@ index bd5795a..bc3c14f 100644
              assert_eq!(size(s, true, true, false), Size::Expanded);
 diff --git a/plugins/topbar/src/island/personal/notify.rs b/plugins/topbar/src/island/personal/notify.rs
 new file mode 100644
-index 0000000..4f6dbf6
+index 0000000..4f74daa
 --- /dev/null
 +++ b/plugins/topbar/src/island/personal/notify.rs
-@@ -0,0 +1,614 @@
+@@ -0,0 +1,611 @@
 +//! Live notifications for the quiet Dynamic Island:
 +//!   1. Windows Toast notifications via `UserNotificationListener` (even when Explorer is running),
 +//!      matching WeChat, QQ (excluding QQ Music), Kettu (`sh.kettu.app`), and optional `notify_apps`.
@@ -772,22 +772,19 @@ index 0000000..4f6dbf6
 +/// Diffs one island snapshot against the previous one. Returns the ids of turns that just ended.
 +/// Pure, so the rule is tested without Kettu.
 +fn kettu_snapshot_step(watch: &mut KettuWatch, snapshot: &serde_json::Value) -> Vec<String> {
-+    let online = snapshot
-+        .get("hosts")
-+        .and_then(|h| h.as_array())
-+        .is_some_and(|hosts| hosts.iter().any(|h| h.get("online").and_then(|v| v.as_bool()) == Some(true)));
++    let Some(hosts) = snapshot.get("hosts").and_then(|h| h.as_array()) else { return Vec::new() };
++    let Some(list) = snapshot.get("activeSessions").and_then(|v| v.as_array()) else { return Vec::new() };
++    let online = hosts.iter().any(|h| h.get("online").and_then(|v| v.as_bool()) == Some(true));
 +    if !online {
 +        watch.primed = false;
 +        watch.running.clear();
 +        return Vec::new();
 +    }
 +    let mut now_running = HashMap::new();
-+    if let Some(list) = snapshot.get("activeSessions").and_then(|v| v.as_array()) {
-+        for s in list {
-+            let Some(id) = s.get("sessionId").and_then(|v| v.as_str()) else { continue };
-+            let project = s.get("project").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-+            now_running.insert(id.to_string(), KettuActive { project });
-+        }
++    for s in list {
++        let Some(id) = s.get("sessionId").and_then(|v| v.as_str()) else { continue };
++        let project = s.get("project").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
++        now_running.insert(id.to_string(), KettuActive { project });
 +    }
 +    if !watch.primed {
 +        watch.primed = true;

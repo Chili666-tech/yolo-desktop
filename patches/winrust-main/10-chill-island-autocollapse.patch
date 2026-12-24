@@ -1,0 +1,25 @@
+diff --git a/plugins/topbar/src/custom_island.rs b/plugins/topbar/src/custom_island.rs
+index ad67440..08b9834 100644
+--- a/plugins/topbar/src/custom_island.rs
++++ b/plugins/topbar/src/custom_island.rs
+@@ -359,8 +359,10 @@ unsafe fn step() -> bool {
+             // Fold is a stock-island gesture; the quiet profile hides itself when there is nothing to say.
+             s.folded = false;
+         }
+-        if m.is_none() {
+-            s.pinned = false; // an idle pill has nothing to pin open
++        if m.is_none() || (s.pinned && !s.hover) {
++            // An idle pill has nothing to pin open, and leaving the island folds the expanded player
++            // back into its compact capsule without needing another click.
++            s.pinned = false;
+         }
+         // A paused QQ Music track keeps its pill for the short grace; after that the idle island returns.
+         let media_on = m.is_some() && (playing || s.pinned || t < s.pause_until);
+@@ -788,6 +790,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
+                 None => ST.with_borrow_mut(|s| {
+                     s.pinned = !s.pinned;
+                     s.folded = false;
++                    s.hover = true; // a click expands until the pointer leaves
+                 }),
+             }
+             next_frame(h);

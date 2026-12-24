@@ -1,5 +1,5 @@
 diff --git a/plugins/topbar/src/custom_island.rs b/plugins/topbar/src/custom_island.rs
-index 1e9f6ba..1d11c17 100644
+index 1e9f6ba..090b4fc 100644
 --- a/plugins/topbar/src/custom_island.rs
 +++ b/plugins/topbar/src/custom_island.rs
 @@ -323,6 +323,19 @@ fn media_worker(rx: std::sync::mpsc::Receiver<()>) {
@@ -89,6 +89,17 @@ index 1e9f6ba..1d11c17 100644
      moving
  }
  
+@@ -527,7 +553,9 @@ unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>, alert: Option<&per
+ 
+     // 3. coverage -> premultiplied alpha; GDI left alpha 0 everywhere, so it is set from the mask alone
+     // Keep the rounded mask and fullscreen fade, but give controls a solid surface.
+-    let opacity = if expanded_ish || ST.with_borrow(|s| s.hover) { 100 } else { i18n::style::bar_opacity() };
++    // In the quiet locked profile a hovering pointer must not alter the island at all.
++    let quiet_lock = personal::prefs().enabled && personal::prefs().no_hover_expand;
++    let opacity = if expanded_ish || (!quiet_lock && ST.with_borrow(|s| s.hover)) { 100 } else { i18n::style::bar_opacity() };
+     GdiFlush();
+     let opacity=if glass { 90 + ((lh-36.).clamp(0.,116.)*8./116.) as u8 } else {opacity};
+     let a_all = (alpha.clamp(0.0, 1.0) * 255.0 * opacity as f32 / 100.0) as u32;
 diff --git a/plugins/topbar/src/island/personal/mod.rs b/plugins/topbar/src/island/personal/mod.rs
 index bc3c14f..e4d7a5b 100644
 --- a/plugins/topbar/src/island/personal/mod.rs

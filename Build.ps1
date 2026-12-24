@@ -35,7 +35,7 @@ function New-PatchedSource($source,$ref,$folder,$patches,$expected){
  }finally{Pop-Location}
 }
 $series=Get-ChildItem "$repo/patches/winrust-main/*.patch" | Sort-Object Name
-New-PatchedSource $WinSource $rust "$work/rust" $series '3e0f6ff1c706324f10d208e9178c0337995ee12c'
+New-PatchedSource $WinSource $rust "$work/rust" $series '99ea20e3c53537453d63b47db2e9bcaaea01cf92'
 New-PatchedSource $StageSource $stage "$work/stage" @(Get-Item "$repo/patches/stage.patch","$repo/patches/stage-dialog-repaint.patch","$repo/patches/stage-qqmusic-edge.patch","$repo/patches/stage-browser-background.patch","$repo/patches/stage-strip-click-through.patch") '8cc920e330316c88235e768cdbd7f37dd2768a52'
 if($CheckOnly){return}
 Push-Location "$work/rust"

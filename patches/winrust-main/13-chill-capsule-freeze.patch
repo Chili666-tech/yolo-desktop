@@ -1,0 +1,118 @@
+diff --git a/plugins/topbar/src/buttons.rs b/plugins/topbar/src/buttons.rs
+index 4974381..3f037f8 100644
+--- a/plugins/topbar/src/buttons.rs
++++ b/plugins/topbar/src/buttons.rs
+@@ -507,7 +507,7 @@ pub(super) fn layout(w: i32) -> Layout {
+         let sys = (power.0 - sys_w(), power.0);
+         let right = sys.0 - g - ime_width();
+         let wid = (right - widgets::width(), right);
+-        let apps = (wid.0 - sc(24) * tray_count() as i32, wid.0);
++        let apps = (wid.0 - sc(24) * tray::layout_tray_count() as i32, wid.0);
+         let start_w = mac::cell();
+         let n = primary_n() as i32;
+         let a0 = mac::apps_x0();
+@@ -527,7 +527,7 @@ pub(super) fn layout(w: i32) -> Layout {
+     };
+     let sys = (power.0 - sc(4) - sys_w(), power.0 - sc(4));
+     let wid = (sys.0 - widgets::width() - ime_width(), sys.0);
+-    let apps = (wid.0 - sc(24) * tray_count() as i32, wid.0);
++    let apps = (wid.0 - sc(24) * tray::layout_tray_count() as i32, wid.0);
+     let sl = i18n::style::start_left();
+     let btns_len = primary_n() as i32;
+     let lead = lead_keys().len() as i32;
+diff --git a/plugins/topbar/src/dock_glass.rs b/plugins/topbar/src/dock_glass.rs
+index bc4e5ef..590bcf1 100644
+--- a/plugins/topbar/src/dock_glass.rs
++++ b/plugins/topbar/src/dock_glass.rs
+@@ -180,6 +180,8 @@ const SHRINK_GRACE_MS: u64 = 1200;
+ thread_local! {
+     static CONTENT: Cell<i32> = const { Cell::new(0) };
+     static SHRINK_AT: Cell<u64> = const { Cell::new(0) };
++    /// (app slots, pitch, gap, extra label width) of the frame `CONTENT` was made for.
++    static SHAPE: Cell<(i32, i32, i32, i32)> = const { Cell::new((0, 0, 0, 0)) };
+ }
+ 
+ pub(super) fn width(screen: i32) -> i32 {
+@@ -215,6 +217,7 @@ pub(super) unsafe fn measure() -> bool {
+     if !dock() || mac_dock() {
+         CONTENT.set(0);
+         SHRINK_AT.set(0);
++        SHAPE.set((0, 0, 0, 0));
+         return false;
+     }
+     let screen = GetSystemMetrics(SM_CXSCREEN);
+@@ -229,12 +232,26 @@ pub(super) unsafe fn measure() -> bool {
+     let pitch = icon_px() + 2 * sc(8);
+     let fixed = right + gear + sc(18) + shadow_pad() + tray_gap();
+     let mut want = fit(screen, fixed, n, pitch, l.gap);
++    let mut extra = 0;
+     if show_labels() {
+-        let extra: i32 = l.btn_w.iter().map(|&bw| (bw - pitch).max(0)).sum();
++        extra = l.btn_w.iter().map(|&bw| (bw - pitch).max(0)).sum();
+         want = (want + extra).min(screen);
+     }
+     let cur = CONTENT.get();
+-    let (next, at) = stable_width(cur, want, SHRINK_AT.get(), now_ms(), SHRINK_GRACE_MS);
++    let bar = crate::BAR.load(Relaxed) as HWND;
++    let visible = !bar.is_null() && IsWindowVisible(bar) != 0;
++    let shape = (n, pitch, l.gap, extra);
++    let same_shape = SHAPE.get() == shape;
++    // While the capsule is on screen, changes on its right side (a tray icon, the battery
++    // percentage, the clock, a widget) must not resize or recenter it: that made the whole
++    // bar slide left and right on the desktop. Only a changed row of app buttons may resize it.
++    let (next, at) = if visible && cur > 0 && same_shape {
++        (cur, 0)
++    } else {
++        let out = stable_width(cur, want, SHRINK_AT.get(), now_ms(), SHRINK_GRACE_MS);
++        SHAPE.set(shape);
++        out
++    };
+     SHRINK_AT.set(at);
+     CONTENT.replace(next) != next
+ }
+diff --git a/plugins/topbar/src/geometry.rs b/plugins/topbar/src/geometry.rs
+index 39d2314..be1b238 100644
+--- a/plugins/topbar/src/geometry.rs
++++ b/plugins/topbar/src/geometry.rs
+@@ -111,7 +111,7 @@ pub(super) unsafe fn fit_content_w() -> Option<i32> {
+         + if start_left { compact_w + gap } else { 0 }
+         + if opt(Opt::NoGear) == 0 { sc(GEAR_X.1 + 6) } else { 0 };
+     let right = sc(6) + clock_w() + sc(4) + sc(32) * power_keys().len() as i32
+-        + sc(4) + sys_w() + widgets::width() + sc(24) * tray_count() as i32 + sc(16);
++        + sc(4) + sys_w() + widgets::width() + sc(24) * tray::layout_tray_count() as i32 + sc(16);
+     Some(fit::content_width(compact_n, labeled_n, gap, compact_w, label_max, left, right))
+ }
+ 
+diff --git a/plugins/topbar/src/tray.rs b/plugins/topbar/src/tray.rs
+index a4f19fd..557c578 100644
+--- a/plugins/topbar/src/tray.rs
++++ b/plugins/topbar/src/tray.rs
+@@ -507,6 +507,28 @@ pub(crate) fn tray_count() -> usize {
+     bar_idx().len() + usize::from(chevron_shown())
+ }
+ 
++thread_local! {
++    /// The tray capacity the layout was last given while the bar was on screen.
++    static LAYOUT_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
++}
++
++/// Like `tray_count`, but never shrinks while the bar is on screen: a tray icon that blinks or
++/// briefly disappears must not move the row or resize the capsule. Hidden, it takes the real count.
++pub(crate) fn layout_tray_count() -> usize {
++    let actual = tray_count();
++    let held = LAYOUT_HELD.get();
++    let on_screen = unsafe {
++        let bar = crate::BAR.load(Relaxed) as HWND;
++        !bar.is_null() && IsWindowVisible(bar) != 0
++    };
++    if !on_screen || actual >= held {
++        LAYOUT_HELD.set(actual);
++        actual
++    } else {
++        held
++    }
++}
++
+ /// Bar slot of tray icon `k` (0-based among the icons kept on the bar): the chevron takes slot 0 when it is shown.
+ pub(crate) fn tray_slot(k: usize, chevron: bool) -> usize {
+     k + usize::from(chevron)

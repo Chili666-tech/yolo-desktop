@@ -1,0 +1,199 @@
+diff --git a/plugins/topbar/src/buttons.rs b/plugins/topbar/src/buttons.rs
+index a5e9fc6..4974381 100644
+--- a/plugins/topbar/src/buttons.rs
++++ b/plugins/topbar/src/buttons.rs
+@@ -339,6 +339,10 @@ pub(crate) fn compute_widths(avail: i32, gap: i32, compact_n: i32, labeled_n: i3
+     }
+ }
+ 
++thread_local! {
++    pub(super) static REORDER_UNTIL: Cell<u64> = const { Cell::new(0) }; // glide icons only during/right after drag reorder
++}
++
+ /// The x to draw `key` at when its slot is at `target`: a step of the glide from where it was; asks for another frame until it arrives.
+ pub(super) fn slide_x(key: &Option<DragButton>, target: i32) -> i32 {
+     let Some(key) = key else { return target };
+@@ -354,6 +358,21 @@ pub(super) fn slide_x(key: &Option<DragButton>, target: i32) -> i32 {
+     })
+ }
+ 
++/// Snaps icons directly to `target` unless the user is actively reordering them,
++/// so a dock resize or tray change never makes the whole row glide sideways.
++pub(super) fn slide_or_snap(key: &Option<DragButton>, target: i32, gliding: bool) -> i32 {
++    if gliding {
++        return slide_x(key, target);
++    }
++    if let Some(key) = key {
++        SLIDE.with_borrow_mut(|v| match v.iter_mut().find(|(k, _)| k == key) {
++            Some(e) => e.1 = target as f32,
++            None => v.push((key.clone(), target as f32)),
++        });
++    }
++    target
++}
++
+ pub(super) fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+     if from >= items.len() || to >= items.len() || from == to { return false; }
+     let item = items.remove(from);
+@@ -389,6 +408,7 @@ pub(super) fn reorder_buttons(from: DragButton, to: DragButton) {
+         }
+     });
+     if changed {
++        REORDER_UNTIL.set(unsafe { now_ms() }.saturating_add(450));
+         let pins: Vec<Vec<u16>> = BUTTON_ORDER.with_borrow(|order| order.iter().filter_map(|key| match key { DragButton::Pin(path) => Some(path.clone()), _ => None }).collect());
+         PINS.with_borrow_mut(|items| items.sort_by_key(|item| pins.iter().position(|p| *p == item.lnk).unwrap_or(usize::MAX)));
+         refresh_buttons();
+diff --git a/plugins/topbar/src/dock_glass.rs b/plugins/topbar/src/dock_glass.rs
+index 3a54621..bc4e5ef 100644
+--- a/plugins/topbar/src/dock_glass.rs
++++ b/plugins/topbar/src/dock_glass.rs
+@@ -175,8 +175,11 @@ fn capsule_keeps_the_center_and_clears_the_corners() {
+     }
+ }
+ 
++const SHRINK_GRACE_MS: u64 = 1200;
++
+ thread_local! {
+     static CONTENT: Cell<i32> = const { Cell::new(0) };
++    static SHRINK_AT: Cell<u64> = const { Cell::new(0) };
+ }
+ 
+ pub(super) fn width(screen: i32) -> i32 {
+@@ -187,11 +190,31 @@ fn fit(screen: i32, fixed: i32, slots: i32, pitch: i32, gap: i32) -> i32 {
+     (fixed + slots.max(1) * (pitch + gap) - gap).min(screen)
+ }
+ 
++/// Grow immediately so nothing clips; wait `grace_ms` before shrinking so a
++/// flickering tray icon or brief helper window cannot shake the whole capsule.
++pub(super) fn stable_width(cur: i32, want: i32, shrink_at: u64, now: u64, grace_ms: u64) -> (i32, u64) {
++    if cur <= 0 || want > cur {
++        return (want, 0);
++    }
++    if want == cur {
++        return (cur, 0);
++    }
++    if shrink_at == 0 {
++        return (cur, now);
++    }
++    if now.saturating_sub(shrink_at) >= grace_ms {
++        (want, 0)
++    } else {
++        (cur, shrink_at)
++    }
++}
++
+ // Measure outside the animation and mouse paths. layout() accounts for the
+ // current tray selection, widgets, language, power, battery and clock.
+ pub(super) unsafe fn measure() -> bool {
+     if !dock() || mac_dock() {
+         CONTENT.set(0);
++        SHRINK_AT.set(0);
+         return false;
+     }
+     let screen = GetSystemMetrics(SM_CXSCREEN);
+@@ -205,12 +228,15 @@ pub(super) unsafe fn measure() -> bool {
+     let n = primary_n() as i32 + l.lead;
+     let pitch = icon_px() + 2 * sc(8);
+     let fixed = right + gear + sc(18) + shadow_pad() + tray_gap();
+-    let mut w = fit(screen, fixed, n, pitch, l.gap);
++    let mut want = fit(screen, fixed, n, pitch, l.gap);
+     if show_labels() {
+         let extra: i32 = l.btn_w.iter().map(|&bw| (bw - pitch).max(0)).sum();
+-        w = (w + extra).min(screen);
++        want = (want + extra).min(screen);
+     }
+-    CONTENT.replace(w) != w
++    let cur = CONTENT.get();
++    let (next, at) = stable_width(cur, want, SHRINK_AT.get(), now_ms(), SHRINK_GRACE_MS);
++    SHRINK_AT.set(at);
++    CONTENT.replace(next) != next
+ }
+ 
+ #[test]
+@@ -220,3 +246,13 @@ fn dock_grows_one_slot_at_a_time() {
+     assert_eq!(fit(900, 360, 15, 40, 4), 900);
+     assert_eq!(fit(2560, 384, 14, 40, 4), 996);
+ }
++
++#[test]
++fn width_grows_at_once_and_debounces_shrink() {
++    assert_eq!(stable_width(0, 1200, 0, 100, 1200), (1200, 0));
++    assert_eq!(stable_width(1200, 1248, 50, 200, 1200), (1248, 0));
++    assert_eq!(stable_width(1248, 1200, 0, 500, 1200), (1248, 500));
++    assert_eq!(stable_width(1248, 1200, 500, 1699, 1200), (1248, 500));
++    assert_eq!(stable_width(1248, 1200, 500, 1700, 1200), (1200, 0));
++    assert_eq!(stable_width(1248, 1248, 500, 800, 1200), (1248, 0));
++}
+diff --git a/plugins/topbar/src/mac.rs b/plugins/topbar/src/mac.rs
+index 545aa04..09567dc 100644
+--- a/plugins/topbar/src/mac.rs
++++ b/plugins/topbar/src/mac.rs
+@@ -443,18 +443,19 @@ pub(crate) unsafe fn backdrop_tick(hwnd: HWND) {
+         over = r.bottom - frame > b.top && r.top < b.bottom && r.right > b.left && r.left < b.right;
+         at = [r.left, r.top, r.right, r.bottom];
+     }
+-    // what lies under the glass moves (a page scrolls): looked at again every other second (the setting: every one
+-    // to ten, or never), not while the bar is in use. The new look is blended in, not swapped (fade.rs).
++    // what lies under the glass moves (a page scrolls): looked at again periodically, not while the bar is in use.
++    // On the capsule dock with live backgrounds, keep periodic recapture gentle so DWM affinity toggles do not shimmer.
+     thread_local! { static AGE: Cell<u32> = const { Cell::new(0) }; }
+     let age = AGE.get() + 1;
+     AGE.set(age);
+     let every = i18n::style::glass_cfg().look as u32;
+-    if over && every > 0 && age.is_multiple_of(every) && HOT.get() == NONE && !fly::any_open() {
++    let periodic = if dock_glass::enabled() && !mac_dock() { every.max(10) } else { every };
++    if over && every > 0 && age.is_multiple_of(periodic) && HOT.get() == NONE && !fly::any_open() && IsWindowVisible(hwnd) != 0 && bar_off() == 0 {
+         liquid::refresh(hwnd);
+         InvalidateRect(hwnd, null(), 0);
+     }
+     let (was, was_at) = UNDER.replace((over, at));
+-    if over != was || (over && at != was_at) {
++    if (over != was || (over && at != was_at)) && IsWindowVisible(hwnd) != 0 && bar_off() == 0 {
+         liquid::refresh(hwnd);
+         InvalidateRect(hwnd, null(), 0);
+     }
+diff --git a/plugins/topbar/src/paint.rs b/plugins/topbar/src/paint.rs
+index f1b76ca..308116f 100644
+--- a/plugins/topbar/src/paint.rs
++++ b/plugins/topbar/src/paint.rs
+@@ -535,8 +535,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
+     let pad = sc(4) + shadow_pad(); let (top, bot) = (pad, h - pad);
+     let mid = (top + bot) / 2;
+     let cell = |x: i32, w: i32| RECT { left: x, top, right: x + w, bottom: bot };
+-    // a button being dragged follows the pointer (drawn last, on top); the others glide to their slots
++    // a button being dragged follows the pointer (drawn last, on top); the others glide only during reorder
+     let dragging = BUTTON_DRAG.with_borrow(|d| d.as_ref().filter(|d| d.moved).map(|d| (d.button.clone(), d.cur_x - d.grab)));
++    let gliding = dragging.is_some() || REORDER_UNTIL.get() > now_ms();
+     let hot = if dragging.is_some() { -1 } else { HOT.get() };
+     let active_bg = mix(pal().active, pal().accent, 0.12); // the focused app's button: a hint of the accent, not plain grey
+ 
+@@ -558,7 +559,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
+                 let x = dragging.as_ref().map_or(0, |d| d.1).clamp(l.x0, (l.apps.0 - l.bw).max(l.x0));
+                 SLIDE.with_borrow_mut(|v| if let Some(e) = v.iter_mut().find(|(k, _)| Some(k) == keys[i].as_ref()) { e.1 = x as f32 }); // dropping glides from here
+                 x
+-            } else if i == 0 { l.btn_pos(0) } else { slide_x(&keys[i], l.btn_pos(i as i32)) };
++            } else if i == 0 { l.btn_pos(0) } else { slide_or_snap(&keys[i], l.btn_pos(i as i32), gliding) };
+             let bw = l.btn_width(i as i32);
+             let r = RECT { left: x, top, right: x + bw, bottom: bot };
+             let labeled = show_labels() && i > 0 && !b.wins.is_empty() && bw > l.bw + sc(16);
+diff --git a/plugins/topbar/src/tray.rs b/plugins/topbar/src/tray.rs
+index 80373ec..a4f19fd 100644
+--- a/plugins/topbar/src/tray.rs
++++ b/plugins/topbar/src/tray.rs
+@@ -174,7 +174,7 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
+                         tray_icon::IconFrame::Clear => {
+                             DestroyIcon(x.icon);
+                             x.icon = null_mut();
+-                            changed = true;
++                            // Do not trigger an immediate dock-wide relayout on the off-half of a blink.
+                         }
+                         tray_icon::IconFrame::Show => {
+                             if !x.icon.is_null() {
+@@ -191,7 +191,6 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
+                     let tip = String::from_utf16_lossy(&w);
+                     if x.tip != tip {
+                         x.tip = tip;
+-                        changed = true;
+                     }
+                 }
+                 if flags & 8 != 0 && u(292) & 1 != 0 {

@@ -1,0 +1,332 @@
+diff --git a/plugins/topbar/src/island/personal/notify.rs b/plugins/topbar/src/island/personal/notify.rs
+index 4f74daa..d808cb7 100644
+--- a/plugins/topbar/src/island/personal/notify.rs
++++ b/plugins/topbar/src/island/personal/notify.rs
+@@ -17,6 +17,9 @@ use std::{
+ 
+ pub const WM_NOTIFY_ISLAND: u32 = WM_APP + 43;
+ pub const ALERT_MS: u64 = 7000;
++/// A question or permission prompt waits much longer than a chat toast: it stays until answered,
++/// dismissed, or five minutes pass.
++pub const WAIT_ALERT_MS: u64 = 300_000;
+ const MAX_QUEUE: usize = 5;
+ const DEDUP_MS: u64 = 3000;
+ const FLASH_COOLDOWN_MS: u64 = 5000;
+@@ -68,6 +71,8 @@ pub struct Alert {
+     pub text: String,
+     pub hwnd: isize,
+     pub until: u64,
++    pub ttl: u64,
++    pub waiting: bool,
+ }
+ 
+ struct Queue {
+@@ -87,6 +92,8 @@ static KETTU: Mutex<Option<KettuWatch>> = Mutex::new(None);
+ #[derive(Clone, Default)]
+ struct KettuActive {
+     project: String,
++    waiting: bool,
++    kind: String,
+ }
+ 
+ #[derive(Default)]
+@@ -95,6 +102,14 @@ struct KettuWatch {
+     running: HashMap<String, KettuActive>,
+ }
+ 
++#[derive(Clone, Debug, PartialEq)]
++struct KettuWait {
++    id: String,
++    project: String,
++    kind: String,
++    activity: String,
++}
++
+ fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
+     let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+     let q = g.get_or_insert_with(|| Queue {
+@@ -152,6 +167,15 @@ fn wake_island() {
+ }
+ 
+ pub fn push(kind: AppKind, app: String, title: String, text: String, hwnd: isize, ts: u64) {
++    push_alert(kind, app, title, text, hwnd, ts, ALERT_MS, false);
++}
++
++/// A Kettu prompt that waits for the user: sticky until answered, dismissed, or `WAIT_ALERT_MS`.
++pub fn push_waiting(kind: AppKind, app: String, title: String, text: String, hwnd: isize, ts: u64) {
++    push_alert(kind, app, title, text, hwnd, ts, WAIT_ALERT_MS, true);
++}
++
++fn push_alert(kind: AppKind, app: String, title: String, text: String, hwnd: isize, ts: u64, ttl: u64, waiting: bool) {
+     let clean = |s: &str, max: usize| -> String {
+         s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
+     };
+@@ -161,7 +185,7 @@ pub fn push(kind: AppKind, app: String, title: String, text: String, hwnd: isize
+     let dedup = format!("{kind:?}|{app}|{title}|{text}");
+     let accepted = with_queue(|q| {
+         // Kettu can arrive twice for one finished turn (snapshot + Windows Toast): keep the first, richer alert.
+-        if kind == AppKind::Kettu && q.last_kind.get(&kind).is_some_and(|&prev| ts.saturating_sub(prev) < KETTU_COOLDOWN_MS) {
++        if kind == AppKind::Kettu && !waiting && q.last_kind.get(&kind).is_some_and(|&prev| ts.saturating_sub(prev) < KETTU_COOLDOWN_MS) {
+             return false;
+         }
+         if let Some(&prev) = q.last_key.get(&dedup) {
+@@ -175,8 +199,8 @@ pub fn push(kind: AppKind, app: String, title: String, text: String, hwnd: isize
+         if q.items.len() >= MAX_QUEUE {
+             q.items.pop_front();
+         }
+-        let until = ts.saturating_add(ALERT_MS);
+-        q.items.push_back(Alert { kind, app, title, text, hwnd, until });
++        let until = ts.saturating_add(ttl);
++        q.items.push_back(Alert { kind, app, title, text, hwnd, until, ttl, waiting });
+         true
+     });
+     if accepted {
+@@ -207,8 +231,8 @@ pub fn current(ts: u64, hovered: bool) -> Option<Alert> {
+             }
+             if let Some(front) = q.items.front_mut() {
+                 // Ensure queued alerts receive their full display window once promoted.
+-                if front.until > ts.saturating_add(ALERT_MS) {
+-                    front.until = ts.saturating_add(ALERT_MS);
++                if front.until > ts.saturating_add(front.ttl) {
++                    front.until = ts.saturating_add(front.ttl);
+                 }
+             }
+         }
+@@ -226,11 +250,29 @@ pub fn dismiss() {
+         q.items.pop_front();
+         q.hover_since = None;
+         if let Some(front) = q.items.front_mut() {
+-            front.until = ts.saturating_add(ALERT_MS);
++            front.until = ts.saturating_add(front.ttl);
+         }
+     });
+ }
+ 
++/// Drops Kettu prompts that were waiting (the user answered, or Kettu left that state).
++/// Keeps the regular alerts untouched and gives the next alert its full display window.
++pub fn clear_waiting() -> bool {
++    let ts = now();
++    with_queue(|q| {
++        let before = q.items.len();
++        q.items.retain(|a| !a.waiting);
++        if q.items.len() == before {
++            return false;
++        }
++        q.hover_since = None;
++        if let Some(front) = q.items.front_mut() {
++            front.until = ts.saturating_add(front.ttl);
++        }
++        true
++    })
++}
++
+ /// Called from `main.rs` when `island::note(app, text)` is invoked.
+ pub fn on_external(app: &str, text: &str) {
+     if !prefs().notify { return; }
+@@ -351,32 +393,41 @@ fn kettu_running() -> bool {
+     crate::quick::running("Kettu.exe")
+ }
+ 
+-/// Diffs one island snapshot against the previous one. Returns the ids of turns that just ended.
+-/// Pure, so the rule is tested without Kettu.
+-fn kettu_snapshot_step(watch: &mut KettuWatch, snapshot: &serde_json::Value) -> Vec<String> {
+-    let Some(hosts) = snapshot.get("hosts").and_then(|h| h.as_array()) else { return Vec::new() };
+-    let Some(list) = snapshot.get("activeSessions").and_then(|v| v.as_array()) else { return Vec::new() };
++/// Diffs one island snapshot against the previous one. Returns the ids of turns that just ended and
++/// the sessions that just started waiting for the user. Pure, so the rules are tested without Kettu.
++fn kettu_snapshot_step(watch: &mut KettuWatch, snapshot: &serde_json::Value) -> (Vec<String>, Vec<KettuWait>) {
++    let Some(hosts) = snapshot.get("hosts").and_then(|h| h.as_array()) else { return (Vec::new(), Vec::new()) };
++    let Some(list) = snapshot.get("activeSessions").and_then(|v| v.as_array()) else { return (Vec::new(), Vec::new()) };
+     let online = hosts.iter().any(|h| h.get("online").and_then(|v| v.as_bool()) == Some(true));
+     if !online {
+         watch.primed = false;
+         watch.running.clear();
+-        return Vec::new();
++        return (Vec::new(), Vec::new());
+     }
+     let mut now_running = HashMap::new();
++    let mut waiting_now = Vec::new();
+     for s in list {
+         let Some(id) = s.get("sessionId").and_then(|v| v.as_str()) else { continue };
+         let project = s.get("project").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+-        now_running.insert(id.to_string(), KettuActive { project });
++        let waiting = s.get("waitingForUser").and_then(|v| v.as_bool()).unwrap_or(false);
++        let kind = s.get("waitingKind").and_then(|v| v.as_str()).unwrap_or("").to_string();
++        let activity = s.get("activity").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
++        // A new question, or a change from one kind of prompt to another, is a new decision to announce.
++        if waiting && watch.running.get(id).is_none_or(|prev| !prev.waiting || prev.kind != kind) {
++            waiting_now.push(KettuWait { id: id.to_string(), project: project.clone(), kind: kind.clone(), activity });
++        }
++        now_running.insert(id.to_string(), KettuActive { project, waiting, kind });
+     }
+     if !watch.primed {
+         watch.primed = true;
+         watch.running = now_running;
+-        return Vec::new();
++        // A prompt already waiting when the bar starts must not go unnoticed.
++        return (Vec::new(), waiting_now);
+     }
+     let mut ended: Vec<String> = watch.running.keys().filter(|id| !now_running.contains_key(*id)).cloned().collect();
+     ended.sort();
+     watch.running = now_running;
+-    ended
++    (ended, waiting_now)
+ }
+ 
+ fn kettu_session_title(id: &str) -> String {
+@@ -389,7 +440,8 @@ fn kettu_session_title(id: &str) -> String {
+     if !custom.is_empty() { custom.to_string() } else { title.to_string() }
+ }
+ 
+-/// Watches Kettu's island snapshot for turns that ended; clicking the alert brings Kettu forward.
++/// Watches Kettu's island snapshot for turns that ended and for prompts waiting on the user;
++/// clicking the alert brings Kettu forward.
+ fn poll_kettu() {
+     if !kettu_running() {
+         *KETTU.lock().unwrap_or_else(|e| e.into_inner()) = None;
+@@ -398,15 +450,48 @@ fn poll_kettu() {
+     let path = kettu_state_dir().join("island-snapshot.json");
+     let Ok(raw) = std::fs::read_to_string(&path) else { return };
+     let Ok(snapshot) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
+-    let (ended, projects) = {
++    let any_waiting = snapshot
++        .get("activeSessions")
++        .and_then(|v| v.as_array())
++        .is_some_and(|list| list.iter().any(|s| s.get("waitingForUser").and_then(|v| v.as_bool()) == Some(true)));
++    if !any_waiting {
++        clear_waiting();
++    }
++    let (ended, waiting, projects) = {
+         let mut guard = KETTU.lock().unwrap_or_else(|e| e.into_inner());
+         let watch = guard.get_or_insert_with(KettuWatch::default);
+         let before = watch.running.clone();
+-        let ended = kettu_snapshot_step(watch, &snapshot);
++        let (ended, waiting) = kettu_snapshot_step(watch, &snapshot);
+         let projects: HashMap<String, String> = ended.iter().filter_map(|id| before.get(id).map(|a| (id.clone(), a.project.clone()))).collect();
+-        (ended, projects)
++        (ended, waiting, projects)
+     };
+     let ts = now();
++    for w in waiting {
++        let title = kettu_session_title(&w.id);
++        let heading = match w.kind.as_str() {
++            "permission" | "file_access" | "app" | "origin" | "setup" | "sign_in" => "需要你确认",
++            _ => "等待你的决定",
++        };
++        let label = match w.kind.as_str() {
++            "question" => "需要你回答",
++            "decision" => "需要你做决定",
++            "plan" => "需要你确认计划",
++            "permission" => "需要你批准",
++            "file_access" => "请求访问文件",
++            "sign_in" => "需要你登录",
++            "elicitation" => "需要你补充信息",
++            _ => "正在等待你处理",
++        };
++        let base = if !title.is_empty() {
++            format!("「{}」{}", title, label)
++        } else if !w.project.is_empty() {
++            format!("{} 中的会话{}", w.project, label)
++        } else {
++            format!("会话{}", label)
++        };
++        let text = if w.activity.is_empty() { base } else { format!("{} · {}", base, w.activity) };
++        push_waiting(AppKind::Kettu, "Kettu".to_string(), heading.to_string(), text, 0, ts);
++    }
+     for id in ended {
+         let title = kettu_session_title(&id);
+         let project = projects.get(&id).cloned().unwrap_or_default();
+@@ -582,14 +667,85 @@ mod tests {
+             })
+         };
+         let mut w = KettuWatch::default();
+-        assert!(kettu_snapshot_step(&mut w, &snap(&["a", "b"], true)).is_empty()); // first look is the baseline
+-        assert!(kettu_snapshot_step(&mut w, &snap(&["a", "b"], true)).is_empty());
+-        assert_eq!(kettu_snapshot_step(&mut w, &snap(&["a"], true)), vec!["b".to_string()]);
+-        assert!(kettu_snapshot_step(&mut w, &snap(&["a"], true)).is_empty());
+-        assert_eq!(kettu_snapshot_step(&mut w, &snap(&[], true)), vec!["a".to_string()]);
+-        assert!(kettu_snapshot_step(&mut w, &snap(&["c"], true)).is_empty()); // a new turn is not an ending
+-        assert!(kettu_snapshot_step(&mut w, &snap(&[], false)).is_empty()); // Kettu quit: no fake completion
+-        assert!(kettu_snapshot_step(&mut w, &snap(&["c"], true)).is_empty()); // and the next launch is re-primed
++        let step = |w: &mut KettuWatch, s: &serde_json::Value| {
++            let (ended, waiting) = kettu_snapshot_step(w, s);
++            assert!(waiting.is_empty());
++            ended
++        };
++        assert!(step(&mut w, &snap(&["a", "b"], true)).is_empty()); // first look is the baseline
++        assert!(step(&mut w, &snap(&["a", "b"], true)).is_empty());
++        assert_eq!(step(&mut w, &snap(&["a"], true)), vec!["b".to_string()]);
++        assert!(step(&mut w, &snap(&["a"], true)).is_empty());
++        assert_eq!(step(&mut w, &snap(&[], true)), vec!["a".to_string()]);
++        assert!(step(&mut w, &snap(&["c"], true)).is_empty()); // a new turn is not an ending
++        assert!(step(&mut w, &snap(&[], false)).is_empty()); // Kettu quit: no fake completion
++        assert!(step(&mut w, &snap(&["c"], true)).is_empty()); // and the next launch is re-primed
++    }
++
++    #[test]
++    fn kettu_snapshot_alerts_once_when_a_session_starts_waiting() {
++        let snap = |waiting: bool, kind: &str| {
++            serde_json::json!({
++                "hosts": [{ "online": true }],
++                "activeSessions": [{
++                    "sessionId": "a", "project": "kettu", "waitingForUser": waiting,
++                    "waitingKind": if waiting { Some(kind) } else { None },
++                    "activity": "Ask user"
++                }]
++            })
++        };
++        let mut w = KettuWatch::default();
++        let (_, waiting) = kettu_snapshot_step(&mut w, &snap(false, "question"));
++        assert!(waiting.is_empty());
++        let (_, waiting) = kettu_snapshot_step(&mut w, &snap(true, "question"));
++        assert_eq!(waiting.len(), 1);
++        assert_eq!(waiting[0].kind, "question");
++        assert_eq!(waiting[0].project, "kettu");
++        let (_, waiting) = kettu_snapshot_step(&mut w, &snap(true, "question"));
++        assert!(waiting.is_empty()); // still the same prompt: no repeat every poll
++        let (_, waiting) = kettu_snapshot_step(&mut w, &snap(true, "permission"));
++        assert_eq!(waiting.len(), 1); // another kind of prompt is a new decision
++        assert_eq!(waiting[0].kind, "permission");
++        let (_, waiting) = kettu_snapshot_step(&mut w, &snap(false, "question"));
++        assert!(waiting.is_empty());
++        let (_, waiting) = kettu_snapshot_step(&mut w, &snap(true, "decision"));
++        assert_eq!(waiting.len(), 1);
++        // A prompt that was already waiting when the bar started is announced too.
++        let mut fresh = KettuWatch::default();
++        let (_, waiting) = kettu_snapshot_step(&mut fresh, &snap(true, "question"));
++        assert_eq!(waiting.len(), 1);
++    }
++
++    #[test]
++    fn waiting_alert_uses_its_own_longer_ttl() {
++        let _serial = TEST_QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        with_queue(|q| {
++            q.items.clear();
++            q.last_key.clear();
++            q.last_kind.clear();
++            q.hover_since = None;
++        });
++        push_waiting(AppKind::Other, "Kettu".into(), "等待你的决定".into(), "choose one".into(), 0, 200_000);
++        assert!(current(225_000, false).is_some());
++        assert_eq!(current(225_000, false).map(|a| a.ttl), Some(WAIT_ALERT_MS));
++        assert!(current(200_000 + WAIT_ALERT_MS - 1, false).is_some());
++        assert!(current(200_000 + WAIT_ALERT_MS + 1, false).is_none());
++    }
++
++    #[test]
++    fn waiting_prompt_is_sticky_until_answered_or_dismissed() {
++        let _serial = TEST_QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        with_queue(|q| {
++            q.items.clear();
++            q.last_key.clear();
++            q.last_kind.clear();
++            q.hover_since = None;
++        });
++        push_waiting(AppKind::Kettu, "Kettu".into(), "等待你的决定".into(), "「demo」需要你回答".into(), 0, 300_000);
++        assert!(current(500_000, false).is_some()); // still on the island almost three minutes later
++        assert!(clear_waiting()); // the answer came in
++        assert!(current(500_100, false).is_none());
++        assert!(!clear_waiting()); // nothing left to clear
+     }
+ 
+     #[test]
